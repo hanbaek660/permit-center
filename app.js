@@ -64,11 +64,15 @@ var fileText = {};
 /* ---------- 지자체 반영 값 ---------- */
 function limits(p) {
   var r = regionOf(p), z = ZONES[p.zone] || [0, 0];
-  var bcr = num(p.bcrLimit) || (r && r.bcr[p.zone]) || z[0];
-  var far = num(p.farLimit) || (r && r.far[p.zone]) || z[1];
+  // (12/2) 조례값이 법령 상한(국토계획법 시행령 제84·85조)보다 크면 잘못 읽은 값이다 — 법령 상한을 쓰고 「조례값 확인」을 붙인다 (전주시 건폐율 402% 등)
+  var ordV = function (zn, k) { var v = r && r[k] ? r[k][zn] : null, cap = ZONES[zn] ? ZONES[zn][k === 'bcr' ? 0 : 1] : 0; return typeof v === 'number' && v > 0 && (!cap || v <= cap) ? v : null; };
+  var ordBad = function (zn, k) { var v = r && r[k] ? r[k][zn] : null; return typeof v === 'number' && v > 0 && ordV(zn, k) == null; };
+  var bcr = num(p.bcrLimit) || ordV(p.zone, 'bcr') || z[0];
+  var far = num(p.farLimit) || ordV(p.zone, 'far') || z[1];
   var ovr = window.VPC_SETTINGS && VPC_SETTINGS.overrides ? VPC_SETTINGS.overrides[p.region] || {} : {};
-  var bcrSrc = num(p.bcrLimit) ? '직접 입력' : (ovr.bcr && ovr.bcr[p.zone] != null ? '관리자 보정' : r && r.bcr[p.zone] ? '조례' : '국토계획법 시행령 상한');
-  var farSrc = num(p.farLimit) ? '직접 입력' : (ovr.far && ovr.far[p.zone] != null ? '관리자 보정' : r && r.far[p.zone] ? '조례' : '국토계획법 시행령 상한');
+  var badNote = function (k) { return ordBad(p.zone, k) ? ' (조례값 ' + r[k][p.zone] + '%가 법령 상한보다 커서 법령 상한 적용 — 조례 원문 확인)' : ''; };
+  var bcrSrc = num(p.bcrLimit) ? '직접 입력' : (ovr.bcr && ovr.bcr[p.zone] != null && ordV(p.zone, 'bcr') ? '관리자 보정' : ordV(p.zone, 'bcr') ? '조례' : '국토계획법 시행령 상한' + badNote('bcr'));
+  var farSrc = num(p.farLimit) ? '직접 입력' : (ovr.far && ovr.far[p.zone] != null && ordV(p.zone, 'far') ? '관리자 보정' : ordV(p.zone, 'far') ? '조례' : '국토계획법 시행령 상한' + badNote('far'));
   var nat = (D.national && D.national.parkNat) || {};
   var natUnit = function (u) { return (typeof nat[u] === 'number' ? nat[u] : null) || PARK_NAT[u] || PARK_NAT['기타']; };
   var pu = r && r.park ? r.park[p.use] : null, parkUnit, parkSrc;
@@ -79,7 +83,7 @@ function limits(p) {
   var mix = (p.zoneMix || []).filter(function (m) { return m.area > 0 && ZONES[m.zone]; });
   if (mix.length > 1) {
     var tot = mix.reduce(function (a, m) { return a + m.area; }, 0), small = Math.min.apply(null, mix.map(function (m) { return m.area; }));
-    var zv = function (z, k) { return (k === 'b' ? (r && r.bcr[z]) || ZONES[z][0] : (r && r.far[z]) || ZONES[z][1]); };
+    var zv = function (z, k) { return (k === 'b' ? ordV(z, 'bcr') || ZONES[z][0] : ordV(z, 'far') || ZONES[z][1]); };
     var wb = Math.round(mix.reduce(function (a, m) { return a + zv(m.zone, 'b') * m.area; }, 0) / tot * 100) / 100, wf = Math.round(mix.reduce(function (a, m) { return a + zv(m.zone, 'f') * m.area; }, 0) / tot * 100) / 100;
     var mixTxt = mix.map(function (m) { return m.zone + ' ' + fmt(m.area) + '㎡(' + zv(m.zone, 'b') + '/' + zv(m.zone, 'f') + '%)'; }).join(' + ');
     var how = small <= 330 ? '가장 작은 부분 ' + fmt(small) + '㎡ ≤ 330㎡ → 전체 대지 가중평균 적용' : '가장 작은 부분 ' + fmt(small) + '㎡ > 330㎡ → 부분별로 각각 적용(아래 값은 전체 상한)';

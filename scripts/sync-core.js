@@ -34,9 +34,29 @@
     const jo = [].concat(L?.조문?.조 || []);
     return jo.filter(a => a && a.조제목 !== undefined).map(a => ({ no: a.조문번호, title: norm(a.조제목), text: norm(a.조내용) }));
   }
-  function percentOf(text) { // "50퍼센트" "50%" "100분의 50"
-    const m = text.match(/(\d+(?:\.\d+)?)\s*(?:퍼센트|%|％)/) || text.match(/100분의\s*(\d+(?:\.\d+)?)/);
-    return m ? parseFloat(m[1]) : null;
+  function percentOf(text) { // "50퍼센트" "50%" "100분의 50" "1,500퍼센트"
+    // (12/2) 쉼표 숫자 「1,500퍼센트」를 500 으로 읽던 것 고침 — 상업지역 용적률이 1/3 로 들어가 있었다
+    //   「1천500퍼센트」「1천퍼센트」「100분의 1,000」도 읽고, 퍼센트 꼴과 100분의 꼴 중 글에서 먼저 나온 것을 쓴다
+    //   (군포시 준공업지역 「100분의 300 이하. 다만 … 70퍼센트」를 70 으로 읽었다)
+    const NUM = '(\\d+천\\d*|\\d{1,3}(?:,\\d{3})+|\\d+)(\\.\\d+)?';
+    const a = new RegExp(NUM + '\\s*(?:퍼센트|%|％)').exec(text), b = new RegExp('100분의\\s*' + NUM).exec(text);
+    const m = a && b ? (a.index <= b.index ? a : b) : a || b;
+    if (!m) return null;
+    const v = koNum(m[1]) + (m[2] ? parseFloat(m[2]) : 0);
+    return isFinite(v) ? v : null;
+  }
+  // 호 나누기 — 「1. … 100분의 402. 제2종…」처럼 값 뒤에 다음 호 번호가 띄어쓰기 없이 붙어도 1. 2. 3. … 차례로 찾아 자른다 (12/2, 전주시 건폐율이 402% 로 읽혔다)
+  //   <개정 …> 와 날짜(2023.12.20.)는 호 번호로 잘못 잡히지 않게 먼저 뺀다. 3호 미만이면 null (예전 방식으로)
+  function splitItems(t, minN) {
+    const s = t.replace(/<[^>]*>/g, '').replace(/\d{4}\.\d{1,2}\.\d{1,2}\.?/g, '');
+    const starts = []; let from = 0;
+    for (let k = 1; k <= 40; k++) {
+      const key = k + '.'; let i = s.indexOf(key, from);
+      while (i >= 0 && /\d/.test(s.charAt(i + key.length))) i = s.indexOf(key, i + 1); // 소수(40.5)는 호 번호가 아님
+      if (i < 0) break; starts.push(i); from = i + key.length;
+    }
+    if (starts.length < (minN || 3)) return null;
+    return starts.map((st, j) => s.slice(st, j + 1 < starts.length ? starts[j + 1] : s.length));
   }
   function expandZones(t) { // "제1종·제2종전용주거지역" → 제1종전용주거지역 제2종전용주거지역
     return t.replace(/((?:제[123]종[·ㆍ,및]*){2,})(전용|일반)주거지역/g, (m, a, b) => a.match(/제[123]종/g).map(x => x + b + '주거지역').join('·'))
@@ -49,8 +69,15 @@
     // 제1항만 대상 (② 이후 특례 제외), 호 단위로 "지역명들 : N퍼센트"
     let body = text; const cut = body.search(/②/); if (cut > 0) body = body.slice(0, cut);
     const t = expandZones(nospace(body).replace(/ㆍ/g, '·'));
-    const out = {};
-    const items = t.split(/(?<=[^\d제])(?=\d{1,2}\.)/);
+    let out = {};
+    const read = (items) => { const o = {}; for (const it of items) {
+      const p = percentOf(it); if (p === null) continue;
+      const head = it.split(/[\d,]+(?:\.\d+)?(?:퍼센트|%|％)|100분의/)[0];
+      for (const z of ZONE_NAMES) if (head.includes(z) && !(z in o)) o[z] = p;
+    } return o; };
+    const seq = splitItems(t), a = seq ? read(seq) : {};
+    if (Object.keys(a).length >= 5) out = a;
+    const items = Object.keys(out).length ? [] : t.split(/(?<=[^\d제])(?=\d{1,2}\.)/);
     for (const it of items) {
       const p = percentOf(it); if (p === null) continue;
       const head = it.split(/\d+(?:\.\d+)?(?:퍼센트|%|％)|100분의/)[0];
@@ -70,8 +97,9 @@
       const nums = [];
       for (let j = i + 1; j < Math.min(cells.length, i + 6) && nums.length < 2; j++) {
         if (ZONE_NAMES.some(z => cells[j].includes(z))) break;
-        const m = cells[j].match(/^(\d+(?:\.\d+)?)(?:퍼센트|%|％)?(?:이하)?$/) || cells[j].match(/(\d+(?:\.\d+)?)(?:퍼센트|%|％)/);
-        if (m) nums.push(parseFloat(m[1]));
+        // (12/2) 표 칸의 「1,000」「1천」도 읽는다 — 울산 상업지역 용적률이 8·9% 로 들어가 있었다
+        const m = cells[j].match(/^(\d+천\d*|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?:퍼센트|%|％)?(?:이하)?$/) || cells[j].match(/(\d+천\d*|\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?:퍼센트|%|％)/);
+        if (m) { const v = koNum(m[1]); if (isFinite(v)) nums.push(v); }
       }
       for (const z of zs) {
         if (mode === 'far') { if (nums[0] != null && !(z in far)) far[z] = nums[0]; }
@@ -89,7 +117,42 @@
       bcrText: bcrA ? bcrA.text.slice(0, 2200) : '', farText: farA ? farA.text.slice(0, 2200) : ''
     };
   }
+  // (12/2) 조경 기준 — 항(①②③)마다 나눠 「공장·물류」 항을 따로 표시하고, 호마다 연면적 구간과 비율을 읽는다.
+  //   「대지면적 15퍼센트」(의 없음), 「1,000제곱미터 이상, 2,000제곱미터 미만」, 「(동일대지 … 합계로 한다)」 괄호 설명을 처리.
+  //   예전 방식은 경산시 15% 를 빠뜨리고 공장 기준(5%·3%)을 일반 건축물 기준으로 넣었다. 읽은 것이 없으면 예전 방식으로.
   function parseScapeTiers(text) {
+    const t0 = norm(text).replace(/㎡/g, '제곱미터').replace(/\([^()]*\)/g, m => /제곱미터/.test(m) && !/퍼센트/.test(m) ? ' ' + m.slice(1, -1) + ' ' : ' ').replace(/<[^>]*>/g, ' ').replace(/전체면적/g, '연면적');
+    const paras = t0.split(/(?=[①②③④⑤⑥⑦⑧⑨⑩])/), tiers = [];
+    for (const pa of paras) {
+      const lm = /(^|[^\d])1\.(?!\d)/.exec(pa), lead = lm ? pa.slice(0, lm.index + lm[1].length) : pa;
+      if (/아니할\s*수|않을\s*수|제외한다\.?\s*$/.test(lead) && !/퍼센트|100분의/.test(lead)) continue; // 「조경을 하지 아니할 수 있는 건축물」 같은 항
+      const main = lead.split(/다만/)[0], factory = /공장|물류|제27조제2항\s*단서/.test(main);
+      const dm = nospace(lead.slice(main.length)).match(/^다만,?[^.]*(?:공장|물류)[^.]*?대지면적(?:의)?(\d+(?:\.\d+)?)퍼센트/); // "다만, 공장용도의 건축물은 대지면적의 5퍼센트 이상"
+      if (dm && lm) tiers.push({ min: 0, max: null, rate: parseFloat(dm[1]), factory: true });
+      const items = lm ? (splitItems(pa, 2) || [pa]).map(x => nospace(x.replace(/^\d+\.\s*/, ''))).reduce((acc, x) => { // 호 안의 목(가. 나.)은 따로 — 머리말의 공장·물류는 이어받음
+        const sub = x.split(/(?=[가나다라마바]\.(?:연면적|전체면적))/);
+        if (sub.length < 2) { acc.push(x); return acc; }
+        const fac = /공장|물류/.test(sub[0]) ? '공장 ' : '';
+        acc.push(sub[0]); sub.slice(1).forEach(y => acc.push(fac + y.slice(2))); return acc; }, []) : [nospace(pa)], leadGfa = /연면적/.test(main);
+      for (const it of items) {
+        const etc = /^(?:기타|그밖의|그밖에)[^:：]*건축물[:：]?대지면적(?:의)?(\d+(?:\.\d+)?)퍼센트/.exec(it); // "3. 기타 … 건축물 : 대지면적의 5퍼센트 이상"
+        if (etc) { const t = { min: 0, max: null, rate: parseFloat(etc[1]), factory: false }; if (!tiers.some(x => !x.factory)) tiers.push(t); continue; }
+        if (!/연면적/.test(it) && !(leadGfa && items.length > 1)) continue;
+        const r = it.match(/대지면적(?:의)?((?:\d+(?:\.\d+)?))퍼센트/) || it.match(/대지면적(?:의)?100분의((?:\d+(?:\.\d+)?))/);
+        if (!r) continue;
+        const head = it.slice(0, r.index);
+        if (/대지에건축하는|대지면적\d/.test(head) && !/연면적/.test(head)) continue; // "면적 5천제곱미터 이상인 대지에 건축하는 공장" — 대지 기준, 연면적 기준 아님
+        let min = 0, max = null, any = false; const re2 = /([\d,\.천만백]+)제곱미터(이상|미만|초과|이하)/g; let a;
+        while ((a = re2.exec(head))) { const v = koNum(a[1]); if (!isFinite(v)) continue; any = true; if (a[2] === '이상' || a[2] === '초과') min = v; else max = v; }
+        if (!any) continue;
+        const t = { min, max, rate: parseFloat(r[1]), factory: factory || /공장|물류/.test(head) };
+        if (!tiers.some(x => x.min === t.min && x.max === t.max && x.rate === t.rate && x.factory === t.factory)) tiers.push(t);
+      }
+    }
+    if (tiers.length) return tiers;
+    return parseScapeTiersOld(text);
+  }
+  function parseScapeTiersOld(text) {
     // "연면적의 합계가 2천제곱미터 이상인 건축물: 대지면적의 15퍼센트 이상"
     const tiers = [];
     const t = norm(text).replace(/㎡/g, '제곱미터');
