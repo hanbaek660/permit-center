@@ -33,6 +33,19 @@ function regionOf(p) {
   return Object.assign({}, r, { bcr: Object.assign({}, r.bcr, o.bcr || {}), far: Object.assign({}, r.far, o.far || {}), park: park, disabledPct: o.disabledPct != null ? o.disabledPct : r.disabledPct,
     scapeTiers: o.scapeTiers && o.scapeTiers.length ? o.scapeTiers : r.scapeTiers, has: Object.assign({}, r.has, Object.keys(o.park || {}).length ? { park: true } : {}), overridden: true });
 }
+// 용도지역 → 줄 이름에서 찾을 낱말들 (예: 제2종일반주거지역 → 주거, 도시)
+function zoneClasses(zn) {
+  var c = [zn.replace(/지역$/, '')];
+  if (/준주거/.test(zn)) c.push('준주거'); if (/주거/.test(zn)) c.push('주거'); // 준주거도 주거지역(국토계획법 제36조)
+  if (/상업/.test(zn)) c.push('상업'); if (/공업/.test(zn)) c.push('공업'); if (/녹지/.test(zn)) c.push('녹지');
+  if (/관리/.test(zn)) c.push('관리'); if (/농림/.test(zn)) c.push('농림'); if (/자연환경보전/.test(zn)) c.push('자연환경보전');
+  if (/주거|상업|공업|녹지/.test(zn)) c.push('도시'); else c.push('비도시');
+  return c;
+}
+function zoneLabelHit(label, zn, cls) {
+  var toks = String(label).replace(/\s/g, '').split(/[,，·ㆍ]|및|또는|와|과/).map(function (t) { return t.replace(/지역$/, ''); }).filter(Boolean);
+  return toks.some(function (t) { return t === zn.replace(/지역$/, '') || cls.indexOf(t) >= 0; });
+}
 function regionDetail(p) { var r = regionOf(p); return r ? D.detail[r.id] : null; }
 function ensureDetail(p) {
   var r = regionOf(p); if (!r || D.detail[r.id]) return Promise.resolve();
@@ -70,13 +83,21 @@ function limits(p) {
   var bcr = num(p.bcrLimit) || ordV(p.zone, 'bcr') || z[0];
   var far = num(p.farLimit) || ordV(p.zone, 'far') || z[1];
   var ovr = window.VPC_SETTINGS && VPC_SETTINGS.overrides ? VPC_SETTINGS.overrides[p.region] || {} : {};
+  // (12/3) 조례값이 법령 상한의 1/10 아래면 잘못 읽었을 수 있다 — 값은 그대로 쓰고 경고만 붙인다
+  var lowNote = function (k) { var v = ordV(p.zone, k), cap = ZONES[p.zone] ? ZONES[p.zone][k === 'bcr' ? 0 : 1] : 0; return v && cap && v < cap / 10 ? ' (법령 상한 ' + cap + '%보다 크게 낮음 — 조례 원문 확인)' : ''; };
   var badNote = function (k) { return ordBad(p.zone, k) ? ' (조례값 ' + r[k][p.zone] + '%가 법령 상한보다 커서 법령 상한 적용 — 조례 원문 확인)' : ''; };
-  var bcrSrc = num(p.bcrLimit) ? '직접 입력' : (ovr.bcr && ovr.bcr[p.zone] != null && ordV(p.zone, 'bcr') ? '관리자 보정' : ordV(p.zone, 'bcr') ? '조례' : '국토계획법 시행령 상한' + badNote('bcr'));
-  var farSrc = num(p.farLimit) ? '직접 입력' : (ovr.far && ovr.far[p.zone] != null && ordV(p.zone, 'far') ? '관리자 보정' : ordV(p.zone, 'far') ? '조례' : '국토계획법 시행령 상한' + badNote('far'));
+  var bcrSrc = num(p.bcrLimit) ? '직접 입력' : (ovr.bcr && ovr.bcr[p.zone] != null && ordV(p.zone, 'bcr') ? '관리자 보정' : ordV(p.zone, 'bcr') ? '조례' + lowNote('bcr') : '국토계획법 시행령 상한' + badNote('bcr'));
+  var farSrc = num(p.farLimit) ? '직접 입력' : (ovr.far && ovr.far[p.zone] != null && ordV(p.zone, 'far') ? '관리자 보정' : ordV(p.zone, 'far') ? '조례' + lowNote('far') : '국토계획법 시행령 상한' + badNote('far'));
   var nat = (D.national && D.national.parkNat) || {};
   var natUnit = function (u) { return (typeof nat[u] === 'number' ? nat[u] : null) || PARK_NAT[u] || PARK_NAT['기타']; };
   var pu = r && r.park ? r.park[p.use] : null, parkUnit, parkSrc;
   if (typeof pu === 'number') { parkUnit = pu; parkSrc = ovr.park && ovr.park[p.use] != null ? '관리자 보정' : '조례 별표'; }
+  // (12/3) 조례 칸이 용도지역별로 갈리면(예: 「주거 및 상업지역 150㎡ / 그 밖의 지역 200㎡」) 프로젝트 용도지역에 맞는 줄을 쓴다
+  var pz = r && r.parkZone && r.parkZone[p.use] && typeof pu === 'number' && !(ovr.park && ovr.park[p.use] != null) ? r.parkZone[p.use] : null;
+  if (pz && p.zone) {
+    var zcls = zoneClasses(p.zone), hit = pz.filter(function (row) { return !row.etc && zoneLabelHit(row.z, p.zone, zcls); })[0] || pz.filter(function (row) { return row.etc; })[0];
+    if (hit) { parkUnit = hit.u; parkSrc = '조례 별표(' + hit.z + ')'; }
+  } else if (pz) parkSrc = '조례 별표(' + pz[0].z + ' 기준 — 용도지역을 넣으면 맞는 줄 적용)';
   else if (pu === 'national') { parkUnit = natUnit(p.use); parkSrc = '조례 → 주차장법 시행령 별표1'; }
   else if (r && r.park && typeof r.park['기타'] === 'number' && !PARK_NAT[p.use]) { parkUnit = r.park['기타']; parkSrc = '조례 별표(그 밖의 건축물)'; }
   else { parkUnit = natUnit(p.use); parkSrc = r && r.has && r.has.park ? '조례에 별도 항목 없음 → 주차장법 시행령 별표1' : '주차장법 시행령 별표1'; }

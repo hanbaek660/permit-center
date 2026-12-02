@@ -270,7 +270,7 @@
     const items = []; const re = /(?:^|\n|‖\s*)\s*(\d{1,2}(?:의\d)?)\.\s/g; let m, last = null;
     while ((m = re.exec(t))) { if (last) items.push(t.slice(last.i, m.index)); last = { i: m.index }; }
     if (last) items.push(t.slice(last.i));
-    const units = {}, raw = {};
+    const units = {}, raw = {}, byZone = {};
     const unitOf = s => { const x = norm(s).match(/시설면적\s*([\d,\.]+)\s*(?:㎡|제곱미터|m2|m²|㎥)\s*당\s*1\s*대/); return x ? parseFloat(x[1].replace(/,/g, '')) : null; };
     for (const [use, kws] of Object.entries(PARK_USES)) {
       for (const it of items) {
@@ -280,20 +280,25 @@
         let u = unitOf(it);
         // "○ 공장 : 450㎡당 1대 ○ 그 외 시설물 : 350㎡당 1대" — 칸 안에 시설별 줄이 있으면 내 시설 줄, 없으면 "그 외" 줄
         const bl = norm(it).split('○').slice(1).map(b => { const L = b.match(/^\s*([^:：]{1,40}?)\s*[:：]/); return { b, label: L && !/시설면적/.test(L[1]) ? L[1] : null }; });
-        if (bl.some(x => x.label) && !bl.some(x => x.label && /지역/.test(x.label))) { // 지역별로 갈리는 칸은 그대로(첫 줄 = 더 엄한 쪽)
-          const own = bl.find(x => x.label && kws.some(k => nospace(x.label).includes(nospace(k)) && !new RegExp(nospace(k) + '중').test(nospace(x.label))));
-          const etc = bl.find(x => x.label && /그\s*외|그\s*밖|기타|이외/.test(x.label));
+        const own = bl.find(x => x.label && kws.some(k => nospace(x.label).includes(nospace(k)) && !new RegExp(nospace(k) + '중').test(nospace(x.label))));
+        const etc = bl.find(x => x.label && /그\s*외|그\s*밖|기타|이외/.test(x.label));
+        const zoneRows = !own && bl.filter(x => x.label && /지역/.test(x.label) && unitOf(x.b));
+        if (zoneRows && zoneRows.length >= 2) { // "○ 주거 및 상업지역 : 150㎡당 1대 ○ 그 밖의 지역 : 200㎡당 1대" — 용도지역별로 갈림. 기본값은 첫 줄(더 엄한 쪽), 앱이 용도지역으로 고름
+          byZone[use] = zoneRows.map(x => ({ z: x.label.trim(), u: unitOf(x.b), etc: /그\s*외|그\s*밖|기타|이외/.test(x.label) }));
+          u = zoneRows[0].u || unitOf(zoneRows[0].b);
+        } else if (bl.some(x => x.label)) { // "○ 공장 : 450㎡당 1대 ○ 그 외 시설물 : 350㎡당 1대" — 내 시설 줄, 없으면 "그 외" 줄
           const pick = own || etc || bl.find(x => !x.label);
           if (pick && unitOf(pick.b)) u = unitOf(pick.b);
         }
         // "다만, 공장의 경우에는 400제곱미터당 1대" 같은 단서 우선
         for (const k of kws) { const ex = norm(it).match(new RegExp(k + '[^○]{0,25}?([\\d,\\.]+)\\s*(?:㎡|제곱미터)\\s*당\\s*1\\s*대')); if (ex && norm(it).indexOf(ex[0]) > norm(it).search(/시설면적|○/) && !/^\S+\s*중\s|초과|이하인|미만인/.test(ex[0])) { u = parseFloat(ex[1].replace(/,/g, '')); break; } }
+        if (!u) delete byZone[use];
         if (u) { units[use] = u; raw[use] = norm(it).slice(0, 260); }
         else if (/주차장법\s*시행령/.test(it)) { units[use] = 'national'; raw[use] = norm(it).slice(0, 220); }
         break;
       }
     }
-    return { units, raw };
+    return { units, raw, byZone };
   }
   function disabledRatio(text) {
     const t = norm(text);
@@ -420,7 +425,7 @@
           const P = parseParkingTable(text);
           const dArt = arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title) && /부설/.test(a.text)) || arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title));
           const ratio = disabledRatio(text) ?? (dArt ? disabledRatio(dArt.text) : null);
-          if (Object.keys(P.units).length || ratio) { R.park = { units: P.units, raw: P.raw, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src }; break; }
+          if (Object.keys(P.units).length || ratio) { R.park = { units: P.units, raw: P.raw, byZone: Object.keys(P.byZone).length ? P.byZone : undefined, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src }; break; }
           if (!R.park) R.park = { units: {}, raw: {}, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src, parseFail: true };
         }
       } catch (e) { R.error = String(e.message || e); env.log('오류', org, R.error); }

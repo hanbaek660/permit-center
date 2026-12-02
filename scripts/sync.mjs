@@ -62,7 +62,7 @@ for (const [org, R] of Object.entries(regions)) {
   index[org] = {
     id, sido: R.sido, sgg: R.sgg, parent: R.parent, metroGu: !!R.metroGu, srcDates,
     bcr: R.plan?.bcr || {}, far: R.plan?.far || {},
-    scapeTiers: R.bld?.scapeTiers || [], park: R.park?.units || {}, disabledPct: R.park?.disabledPct ?? null,
+    scapeTiers: R.bld?.scapeTiers || [], park: R.park?.units || {}, parkZone: R.park?.byZone || undefined, disabledPct: R.park?.disabledPct ?? null,
     has: { plan: !!R.plan, bld: !!R.bld?.scapeText, scape: !!R.scape?.bldText, park: !!(R.park && Object.keys(R.park.units || {}).length) }
   };
   writeJSON('r/' + id + '.json', R);
