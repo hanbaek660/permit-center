@@ -278,8 +278,16 @@
         if (!kws.some(k => nospace(head).includes(nospace(k)))) continue;
         if (use === '공장' && /아파트형/.test(head) && !/제외/.test(head)) continue;
         let u = unitOf(it);
+        // "○ 공장 : 450㎡당 1대 ○ 그 외 시설물 : 350㎡당 1대" — 칸 안에 시설별 줄이 있으면 내 시설 줄, 없으면 "그 외" 줄
+        const bl = norm(it).split('○').slice(1).map(b => { const L = b.match(/^\s*([^:：]{1,40}?)\s*[:：]/); return { b, label: L && !/시설면적/.test(L[1]) ? L[1] : null }; });
+        if (bl.some(x => x.label) && !bl.some(x => x.label && /지역/.test(x.label))) { // 지역별로 갈리는 칸은 그대로(첫 줄 = 더 엄한 쪽)
+          const own = bl.find(x => x.label && kws.some(k => nospace(x.label).includes(nospace(k)) && !new RegExp(nospace(k) + '중').test(nospace(x.label))));
+          const etc = bl.find(x => x.label && /그\s*외|그\s*밖|기타|이외/.test(x.label));
+          const pick = own || etc || bl.find(x => !x.label);
+          if (pick && unitOf(pick.b)) u = unitOf(pick.b);
+        }
         // "다만, 공장의 경우에는 400제곱미터당 1대" 같은 단서 우선
-        for (const k of kws) { const ex = norm(it).match(new RegExp(k + '[^○]{0,25}?([\\d,\\.]+)\\s*(?:㎡|제곱미터)\\s*당\\s*1\\s*대')); if (ex && norm(it).indexOf(ex[0]) > norm(it).search(/시설면적|○/)) { u = parseFloat(ex[1].replace(/,/g, '')); break; } }
+        for (const k of kws) { const ex = norm(it).match(new RegExp(k + '[^○]{0,25}?([\\d,\\.]+)\\s*(?:㎡|제곱미터)\\s*당\\s*1\\s*대')); if (ex && norm(it).indexOf(ex[0]) > norm(it).search(/시설면적|○/) && !/^\S+\s*중\s|초과|이하인|미만인/.test(ex[0])) { u = parseFloat(ex[1].replace(/,/g, '')); break; } }
         if (u) { units[use] = u; raw[use] = norm(it).slice(0, 260); }
         else if (/주차장법\s*시행령/.test(it)) { units[use] = 'national'; raw[use] = norm(it).slice(0, 220); }
         break;
