@@ -45,7 +45,7 @@ var STORE = 'vpc2_state', KEYSTORE = 'vpc2_vwkey';
 var DEFAULT_P = {
   name: '새 프로젝트', address: '', pnu: '', landUses: [], region: '', zone: '계획관리지역', use: '공장', nbSub: '', owner: '민간', work: '신축',
   siteArea: '', bldgArea: '', gfa: '', gfaFar: '', addArea: '', floorsAbove: '', floorsBelow: '0', height: '', eaves: '', span: '', cantilever: false, flatSlab: false,
-  excavation: '0', hvac: '있음', emp50: '', landCat: '', cutFill: '', growthPlan: false, devCmteEx: '', stWall: '', stChimney: '', stTower: '', stTank: '', stPv: '', stMast: '', stShelter: '', stPark: false, stSilo: false, siteAreaAuto: false, locks: {}, lockOrig: {}, aslLimit: '', aslSrc: '', groundEl: '', parcels: [], zoneMix: [], hLimitNote: '', eumPrice: '', eumMark3: '', heightDistrict: false, heritageZone: false, flightZone: false, hLimit: '', hLimitSrc: '', northDist: '', rooms: '', households: '', industrialComplex: false, landscapeDistrict: false, keyLandscapeArea: false,
+  excavation: '0', hvac: '있음', emp50: '', landCat: '', cutFill: '', growthPlan: false, devCmteEx: '', stWall: '', stChimney: '', stTower: '', stTank: '', stPv: '', stMast: '', stShelter: '', stPark: false, stSilo: false, siteAreaAuto: false, locks: {}, lockOrig: {}, aslLimit: '', aslSrc: '', groundEl: '', parcels: [], zoneMix: [], hLimitNote: '', eumPrice: '', eumMark3: '', heightDistrict: false, heritageZone: false, flightZone: false, hLimit: '', hLimitSrc: '', northDist: '', rooms: '', households: '', industrialComplex: false, icName: '', landscapeDistrict: false, keyLandscapeArea: false,
   districtPlan: false, greenbelt: false, separateAdd: false, mountain: '없음', parkingFloor: false, combustible750: false, trafficZone: '',
   parkingPlan: '', disabledParkingPlan: '', landscapePlan: '', bcrLimit: '', farLimit: '', epi: '', bf: {}, scapeAns: {}
 };
@@ -731,7 +731,12 @@ function applyLookup(o) {
   if (names.some(function (n) { return /대공방어협조구역|비행안전구역|비행장|공항|장애물제한표면/.test(n); })) { p.flightZone = true; var fz = (E ? E.marks : []).filter(function (n) { return /대공방어|비행안전|비행장|공항|장애물/.test(n); }); notes.push((fz[0] || '비행안전구역') + ' → 군·공항 협의 대상 (괄호 안 수치는 해발 표고 기준)'); }
   if (names.some(function (n) { return /건축허가·?착공제한/.test(n); })) notes.push('⚠ 건축허가·착공제한지역 — 제한 기간·내용 먼저 확인');
   if (p.districtPlan) notes.push('지구단위계획구역 포함 → 건폐율·용적률·용도는 해당 지구단위계획 결정도서가 우선');
-  if (p.industrialComplex) notes.push('산업단지 내 필지');
+  // (12/2) 산업단지 이름 — 업무프로세스로 넘긴다. VWorld 산업단지 도형(「산업단지 (이름)」)을 먼저, 없으면 토지이음 표기에서
+  var icn = '';
+  (o.uses || []).forEach(function (u) { var m = /^산업단지 \((.+)\)$/.exec(u.name || ''); if (m && !icn) icn = m[1]; });
+  if (!icn) (E ? E.marks : []).concat((o.uses || []).map(function (u) { return u.name; })).forEach(function (n) { var m = /([^\s,<(]*(산업단지|농공단지))/.exec(String(n || '').replace(/<[^>]*>/g, '')); if (m && !icn && m[1] !== '산업단지' && m[1] !== '농공단지' && !/^준산업단지$/.test(m[1])) icn = m[1]; });
+  p.icName = p.industrialComplex ? icn : '';
+  if (p.industrialComplex) notes.push('산업단지 내 필지' + (p.icName ? ' (' + p.icName + ')' : ''));
   p.heightDistrict = names.some(function (n) { return /고도지구/.test(n); });
   p.hdKey = p.heightDistrict && o.hd ? o.hd : '';
   if (names.some(function (n) { return /국가유산|문화재|역사문화환경/.test(n); })) p.heritageZone = true;
@@ -948,7 +953,7 @@ function renderMeta() {
   box.innerHTML = h;
 }
 function renderProjectSel() { $('#prjSel').innerHTML = state.projects.map(function (x) { return opt(x.id, state.cur, x.p.name); }).join(''); }
-function renderAll() { renderProjectSel(); bindForm(); renderApp(); renderFiles(); renderNums(); renderReport(); renderLocal(); renderMeta(); renderLive(); }
+function renderAll() { renderProjectSel(); bindForm(); renderApp(); renderFiles(); renderNums(); renderReport(); renderLocal(); renderMeta(); renderLive(); hbpBadge(); }
 function softRender() { renderRegionSel(); renderApp(); renderChecklist(); renderNums(); renderReport(); renderLive(); applyLocks(); }
 function renderLive() {
   var box = document.getElementById('liveNums'); if (!box) return;
@@ -1074,8 +1079,14 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 function vwProbe(layer, x, y) { return vw('/req/data', { service: 'data', request: 'GetFeature', data: layer, geomFilter: 'POINT(' + x + ' ' + y + ')', crs: 'EPSG:4326', geometry: 'false', size: 5, page: 1, errorformat: 'json' }).then(function (j) { var r = j && j.response || {}; return { layer: layer, status: r.status, err: r.error ? r.error.code + ' ' + (r.error.text || '') : '', n: feats(j).length, props: feats(j).map(function (f) { return f.properties; }) }; }, function (e) { return { layer: layer, fail: e.message }; }); }
 /* ---------- 업무프로세스 연결 — 받기(주소 뒤 #hbp=…, 서버로 가지 않음) · 업무프로세스로 보내기(복사) ---------- */
-var HBP_FIELDS = ['address', 'zone', 'use', 'owner', 'work', 'siteArea', 'bldgArea', 'gfa', 'floorsAbove', 'floorsBelow', 'height', 'excavation', 'hvac', 'districtPlan', 'greenbelt', 'landscapeDistrict', 'keyLandscapeArea', 'industrialComplex', 'landCat'];
+/* (12/2) 자동 돌려보내기 — 업무프로세스가 새 창으로 열며 #hbp 에 ret=1·o(업무프로세스 origin)·n(그 탭 표)을 실으면,
+   받은 뒤 주소 조회(VWorld, 키 있을 때)·판정을 마치고 window.opener 로 postMessage({type:'hbpc1', n, data}) 를 보낸다.
+   받는 쪽 origin 은 o 로 못박는다 — opener 가 그 주소가 아니면 브라우저가 버린다. 업무프로세스가 받으면 hbpc1-ok 로 답한다.
+   opener 가 없거나(허브가 바깥 브라우저로 연 경우 등) 답이 없으면 「업무프로세스로 보내기」(복사·붙여넣기)로 남는다. */
+var HBP_FIELDS = ['address', 'zone', 'use', 'owner', 'work', 'siteArea', 'bldgArea', 'gfa', 'floorsAbove', 'floorsBelow', 'height', 'excavation', 'hvac', 'districtPlan', 'greenbelt', 'landscapeDistrict', 'keyLandscapeArea', 'industrialComplex', 'icName', 'landCat']; // icName — 산업단지 이름 (12/2)
+var HBP_RET = null; // { o, n, id, done } — 이번에 돌려보낼 곳
 function b64uDec(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return decodeURIComponent(escape(atob(s))); }
+function hbpOrigin(o) { try { var u = new URL(String(o || '')); return /^https?:$/.test(u.protocol) && u.origin === o ? o : ''; } catch (e) { return ''; } }
 function hbpReceive() {
   var m = /[#&]hbp=([^&]+)/.exec(location.hash); if (!m) return;
   var d; try { d = JSON.parse(b64uDec(m[1])); } catch (e) { toast('업무프로세스에서 받은 정보를 읽지 못했습니다'); return; }
@@ -1086,24 +1097,59 @@ function hbpReceive() {
   var p = prj.p, f = d.f || {}, n = 0;
   HBP_FIELDS.forEach(function (k) { var v = f[k]; if (v === '' || v == null) return; p[k] = v; n++; });
   if (f.gfa && !p.gfaFar) p.gfaFar = f.gfa;
+  prj.hbZone = !!f.zone; // 용도지역을 받았는지 — 못 받았고 조회도 못 하면 센터 기본값이라 돌려보내지 않는다
+  delete prj.hbSentAt;
   p.name = name; state.cur = prj.id; save();
   var ai = $('#addrIn'); if (ai && f.address) ai.value = f.address;
-  if (f.address) hbpRegion(prj, 0);
-  renderAll();
-  toast('업무프로세스 「' + name + '」 정보 ' + n + '칸을 받았습니다' + (f.address ? ' — 「조회」를 누르면 토지이음 정보로 다시 채웁니다' : ''));
+  var o = d.ret ? hbpOrigin(d.o) : '';
+  HBP_RET = o && d.n ? { o: o, n: String(d.n), id: prj.id, done: false } : null;
+  renderAll(); hbpBadge();
+  toast('업무프로세스 「' + name + '」 정보 ' + n + '칸을 받았습니다' + (f.address ? (hasVwKey() ? ' — 주소를 조회합니다' : '') : ''));
+  hbpAfter(prj, 0);
 }
-// 지자체는 자료(regions)를 다 읽은 뒤 주소로 맞춘다
-function hbpRegion(prj, tries) {
-  if (!D.regions) { if (tries < 60) setTimeout(function () { hbpRegion(prj, tries + 1); }, 250); return; }
-  var r = matchRegion(prj.p.address); if (r) { prj.p.region = r; save(); ensureDetail(prj.p); renderAll(); }
+// 지자체 자료(regions)를 다 읽은 뒤 주소로 지자체를 맞추고, VWorld 키가 있으면 주소 조회 → 판정 → (돌려받기 표시가 있으면) 업무프로세스로 보낸다
+function hbpAfter(prj, tries) {
+  if (!D.regions || (!hasVwKey() && tries < 8 && prj.p.address)) { if (tries < 60) { setTimeout(function () { hbpAfter(prj, tries + 1); }, 250); return; } } // 공용 설정(키)도 잠깐 기다린다
+  var p = prj.p, a = p.address;
+  var r = a ? matchRegion(a) : ''; if (r) { p.region = r; save(); }
+  var look = a && hasVwKey() && state.cur === prj.id ? runLookup(a) : Promise.resolve();
+  look.then(function () { return ensureDetail(prj.p); }).then(function () { renderAll(); hbpAuto(prj); }, function () { hbpAuto(prj); });
+}
+function hbpOut(prj, auto) {
+  var p = prj.p, app = applicability(p), L = limits(p);
+  var rv = REVIEWS.map(function (r) { var a = app[r.id] || {}; return { id: r.id, t: r.name, lvl: a.lvl || '', why: (a.why || []).slice(0, 4) }; });
+  return { kind: 'hb-permit-center', v: 1, at: new Date().toISOString(), pj: prj.hbPj || p.name, src: (D.meta && D.meta.updated) || '',
+    f: { address: p.address, region: p.region, zone: p.zone, landUses: p.landUses || [], landCat: p.landCat || '', siteArea: p.siteArea, gfa: p.gfa, bldgArea: p.bldgArea, floorsAbove: p.floorsAbove, height: p.height, use: p.use, owner: p.owner,
+      industrialComplex: !!p.industrialComplex, icName: p.industrialComplex ? (p.icName || '') : '', landscapeDistrict: !!p.landscapeDistrict, keyLandscapeArea: !!p.keyLandscapeArea, districtPlan: !!p.districtPlan, greenbelt: !!p.greenbelt, hLimit: p.hLimit || '', looked: !!p.pnu,
+      zoneOk: auto ? !!(p.pnu || prj.hbZone) : true },
+    lim: { bcr: L.bcr, far: L.far, bcrSrc: L.bcrSrc, farSrc: L.farSrc }, rv: rv };
+}
+function hbpAuto(prj) {
+  var R = HBP_RET; if (!R || R.done || R.id !== prj.id) return;
+  R.done = true;
+  var w = window.opener, sent = false;
+  if (w && !w.closed) { try { w.postMessage({ type: 'hbpc1', n: R.n, data: hbpOut(prj, true) }, R.o); sent = true; } catch (e) {} }
+  // 답(hbpc1-ok)이 없으면 — 창이 막혔거나 업무프로세스 창을 닫음 → 복사·붙여넣기로
+  setTimeout(function () { if (HBP_RET === R && !R.ok) toast((sent ? '업무프로세스가 받지 못했습니다' : '업무프로세스 창을 찾지 못했습니다') + ' — 「업무프로세스로 보내기」를 눌러 붙여 넣으세요'); }, 4000);
+}
+window.addEventListener('message', function (e) {
+  var d = e.data, R = HBP_RET;
+  if (!d || typeof d !== 'object' || d.type !== 'hbpc1-ok' || !R || R.ok) return;
+  if (e.origin !== R.o || e.source !== window.opener || d.n !== R.n) return; // 보안: 보낸 곳에서 온 답만
+  R.ok = true;
+  var prj = state.projects.filter(function (x) { return x.id === R.id; })[0]; if (!prj) return;
+  prj.hbSentAt = new Date().toISOString(); save(); hbpBadge();
+  toast('업무프로세스로 보냈습니다');
+});
+// 「업무프로세스로 보냄」 표시 — 자동으로 보낸 프로젝트일 때
+function hbpBadge() {
+  var b = $('#toProcSent'); if (!b) return;
+  var at = cur().hbSentAt, d = at ? new Date(at) : null;
+  b.hidden = !d;
+  if (d) b.textContent = '업무프로세스로 보냄 ' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
 }
 function hbpSend() {
-  var prj = cur(), p = prj.p, app = applicability(p), L = limits(p);
-  var rv = REVIEWS.map(function (r) { var a = app[r.id] || {}; return { id: r.id, t: r.name, lvl: a.lvl || '', why: (a.why || []).slice(0, 4) }; });
-  var out = { kind: 'hb-permit-center', v: 1, at: new Date().toISOString(), pj: prj.hbPj || p.name, src: (D.meta && D.meta.updated) || '',
-    f: { address: p.address, region: p.region, zone: p.zone, landUses: p.landUses || [], landCat: p.landCat || '', siteArea: p.siteArea, gfa: p.gfa, bldgArea: p.bldgArea, floorsAbove: p.floorsAbove, height: p.height, use: p.use, owner: p.owner,
-      industrialComplex: !!p.industrialComplex, landscapeDistrict: !!p.landscapeDistrict, keyLandscapeArea: !!p.keyLandscapeArea, districtPlan: !!p.districtPlan, greenbelt: !!p.greenbelt, hLimit: p.hLimit || '', looked: !!p.pnu },
-    lim: { bcr: L.bcr, far: L.far, bcrSrc: L.bcrSrc, farSrc: L.farSrc }, rv: rv };
+  var prj = cur(), out = hbpOut(prj, false);
   var txt = 'HBPC1:' + JSON.stringify(out);
   var done = function () { toast('복사했습니다 — 업무프로세스의 「가상인허가센터 가져오기」를 누르면 들어갑니다'); };
   var fallback = function () {
@@ -1115,7 +1161,7 @@ function hbpSend() {
   };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, fallback); else fallback();
 }
-document.addEventListener('DOMContentLoaded', function () { hbpReceive(); var b = $('#toProc'); if (b) b.addEventListener('click', hbpSend); });
+document.addEventListener('DOMContentLoaded', function () { hbpReceive(); hbpBadge(); var b = $('#toProc'); if (b) b.addEventListener('click', hbpSend); });
 window.addEventListener('hashchange', hbpReceive);
 window.VPC = { vwProbe: vwProbe, renderAll: renderAll, toast: toast, cur: cur, save: save, regionRaw: function (k) { return D.regions ? D.regions.regions[k] : null; }, applicability: applicability, numericChecks: numericChecks, evaluate: evaluate, state: function () { return state; }, D: D, splitClauses: splitClauses, evalScapeClause: evalScapeClause, landscapeNeed: landscapeNeed, limits: limits, applyLookup: applyLookup };
 })();
