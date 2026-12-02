@@ -837,7 +837,7 @@ function renderRegionSel() {
   var hint = '';
   if (curR) {
     var L = limits(p);
-    hint = '적용: 건폐율 ' + L.bcr + '% · 용적률 ' + L.far + '% (' + L.bcrSrc + ') · 주차 ' + p.use + ' ' + L.parkUnit + '㎡당 1대 · 조경 ' + (curR.scapeTiers.length ? curR.scapeTiers.map(function (t) { return (t.min ? fmt(t.min, 0) + '㎡↑ ' : '') + t.rate + '%'; }).join(' / ') : '조례 확인');
+    hint = '적용: 건폐율 ' + L.bcr + '% · 용적률 ' + L.far + '% (' + L.bcrSrc + ') · 주차 ' + p.use + ' ' + L.parkUnit + '㎡당 1대 · 조경 ' + (function () { var fac = p.use === '공장', ts = (curR.scapeTiers || []).filter(function (t) { return !!t.factory === fac; }); if (!ts.length) return fac ? '공장 시행령 기준' : '조례 확인'; return (fac ? '공장 ' : '') + ts.map(function (t) { return (t.min || t.max ? (t.min ? fmt(t.min, 0) : '') + '~' + (t.max ? fmt(t.max, 0) : '') + '㎡ ' : '') + t.rate + '%'; }).join(' / '); })();
   }
   $('#regionHint').textContent = hint;
 }
