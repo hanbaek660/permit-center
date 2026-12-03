@@ -271,7 +271,7 @@
     while ((m = re.exec(t))) { if (last) items.push(t.slice(last.i, m.index)); last = { i: m.index }; }
     if (last) items.push(t.slice(last.i));
     const units = {}, raw = {}, byZone = {};
-    const unitOf = s => { const x = norm(s).match(/시설면적\s*([\d,\.]+)\s*(?:㎡|제곱미터|m2|m²|㎥)\s*당\s*1\s*대/); return x ? parseFloat(x[1].replace(/,/g, '')) : null; };
+    const unitOf = s => { const x = norm(s).match(/시설면적\s*([\d,\.]+)\s*(?:㎡|제곱미터|m2|m²|㎥)\s*(?:당|마다)\s*1\s*대/); return x ? parseFloat(x[1].replace(/,/g, '')) : null; };
     for (const [use, kws] of Object.entries(PARK_USES)) {
       for (const it of items) {
         const head = norm(it).split(/시설면적|○|「주차장법|주차장법 시행령/)[0];
@@ -426,7 +426,7 @@
           const refM = refArt ? (refArt.text.match(/설치\s*기준은?[^.]{0,40}?별표\s*(\d+)/) || refArt.text.match(/별표\s*(\d+)\s*(?:와|과)\s*같/) || refArt.text.match(/별표\s*(\d+)/)) : null;
           const refN = refM ? refM[1] : null;
           // 「설치기준은 주차장법 시행령 제6조제1항(별표 1)을 따른다/과 같다」 — 조례 자체 표 없이 국가 기준을 쓰는 곳 (영동·의령·장흥·진도 등)
-          const natRef = refArt && /(?:시행령[^.]{0,60}?|영\s*)(?:제6조\s*제1항\s*(?:의\s*)?)?(?:별표\s*1|제6조\s*제1항)[^.]{0,30}?(?:같다|따른다|의한다|적용)/.test(refArt.text); // 합천·해남은 「영 제6조제1항 별표 1에 따른다」
+          const natRef = refArt && /(?:시행령[^.]{0,60}?|영\s*)(?:제6조\s*제1항\s*(?:의\s*)?)?(?:별표\s*1|제6조\s*제1항)[^.]{0,30}?(?:같다|따른다|의한다|적용|준용)/.test(refArt.text); // 합천·해남은 「영 제6조제1항 별표 1에 따른다」
           const refOnlyFactory = natRef && refN && /다만[^.]{0,40}공장[^.]{0,60}별표\s*\d+/.test(refArt.text);
           const bylAll = [].concat(L?.별표?.별표단위 || []);
           const combined = bylAll.find(b => /^\[?\s*별표\s*\]?$|^\[?별표\s*,|^별표\s*\d+\s*[-~∼]\s*\d+/.test(norm(b.별표제목 || ''))); // 묶음 파일은 「별표 N」 부분만 자르므로 제목에 요금표 등이 섞여 있어도 쓴다
@@ -449,9 +449,9 @@
             if (st >= 0) text = text.slice(st, nx >= 0 ? st + 4 + nx : undefined);
           }
           let P = parseParkingTable(text);
-          if (!Object.keys(P.units).length && refArt && /(?:㎡|제곱미터)\s*당\s*1\s*대/.test(refArt.text)) { const P2 = parseParkingTable(refArt.text.replace(/(\d{1,2})\.\s*/g, '\n$1. ')); if (Object.keys(P2.units).length) { P = P2; text = refArt.text; fileType = 'article'; } } // 영월: 조문 안에 기준을 직접 적은 곳
+          if (!Object.keys(P.units).length && refArt && /(?:㎡|제곱미터)\s*(?:당|마다)\s*1\s*대/.test(refArt.text)) { const P2 = parseParkingTable(refArt.text.replace(/(\d{1,2})\.\s*/g, '\n$1. ')); if (Object.keys(P2.units).length) { P = P2; text = refArt.text; fileType = 'article'; } } // 영월: 조문 안에 기준을 직접 적은 곳
           if (natRef && (!Object.keys(P.units).length || refOnlyFactory)) { // 국가 기준 + (있으면) 공장 단서
-            const fac = refOnlyFactory ? P.units['공장'] : null, m = refArt.text.match(/다만[^.]{0,40}?공장[^.]{0,40}?(?:시설면적\s*)?([\d,]+)\s*(?:㎡|제곱미터)\s*당\s*1\s*대/);
+            const fac = refOnlyFactory ? P.units['공장'] : null, m = refArt.text.match(/다만[^.]{0,40}?공장[^.]{0,40}?(?:시설면적\s*)?([\d,]+)\s*(?:㎡|제곱미터)\s*(?:당|마다)\s*1\s*대/);
             const units = {}, raw = {}; for (const u of Object.keys(PARK_USES)) { units[u] = 'national'; raw[u] = '조례 ' + refArt.title + ': 주차장법 시행령 별표1 적용'; }
             const fu = typeof fac === 'number' ? fac : m && !/이상인\s*공장/.test(m[0]) ? parseFloat(m[1].replace(/,/g, '')) : null;
             if (fu) { units['공장'] = fu; raw['공장'] = norm(m ? m[0] : (P.raw['공장'] || '')).slice(0, 200); }
