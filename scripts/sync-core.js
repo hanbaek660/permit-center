@@ -422,11 +422,11 @@
           const arts = ordinArticles(L);
           // (12/3) 설치기준 조문을 먼저 찾고, 그 조문이 가리키는 별표를 쓴다. 별표가 한 파일로 묶여 있으면(「별표」「별표1-4」) 그 안에서 해당 별표 부분만 자른다
           const setArts = arts.filter(a => /부설주차장/.test(a.title) && /설치/.test(a.title) && !/비용|면제|인근|기계식|기능\s*유지|장애인|확보|이용/.test(a.title));
-          const refArt = setArts.find(a => /별표\s*\d+/.test(a.text)) || setArts.find(a => /시행령/.test(a.text)) || null;
+          const refArt = setArts.find(a => /별표\s*\d+/.test(a.text)) || setArts.find(a => /시행령|영\s*제6조/.test(a.text)) || setArts.find(a => /설치\s*기준/.test(a.title) && /㎡\s*당|제곱미터\s*당/.test(a.text)) || null;
           const refM = refArt ? (refArt.text.match(/설치\s*기준은?[^.]{0,40}?별표\s*(\d+)/) || refArt.text.match(/별표\s*(\d+)\s*(?:와|과)\s*같/) || refArt.text.match(/별표\s*(\d+)/)) : null;
           const refN = refM ? refM[1] : null;
           // 「설치기준은 주차장법 시행령 제6조제1항(별표 1)을 따른다/과 같다」 — 조례 자체 표 없이 국가 기준을 쓰는 곳 (영동·의령·장흥·진도 등)
-          const natRef = refArt && /시행령[^.]{0,60}?(?:별표\s*1|제6조\s*제1항)[^.]{0,30}?(?:같다|따른다|의한다|적용)/.test(refArt.text);
+          const natRef = refArt && /(?:시행령[^.]{0,60}?|영\s*)(?:제6조\s*제1항\s*(?:의\s*)?)?(?:별표\s*1|제6조\s*제1항)[^.]{0,30}?(?:같다|따른다|의한다|적용)/.test(refArt.text); // 합천·해남은 「영 제6조제1항 별표 1에 따른다」
           const refOnlyFactory = natRef && refN && /다만[^.]{0,40}공장[^.]{0,60}별표\s*\d+/.test(refArt.text);
           const bylAll = [].concat(L?.별표?.별표단위 || []);
           const combined = bylAll.find(b => /^\[?\s*별표\s*\]?$|^\[?별표\s*,|^별표\s*\d+\s*[-~∼]\s*\d+/.test(norm(b.별표제목 || ''))); // 묶음 파일은 「별표 N」 부분만 자르므로 제목에 요금표 등이 섞여 있어도 쓴다
@@ -435,9 +435,9 @@
           const combined2 = combined || (refN && !byRef && onlyOne.length === 1 ? onlyOne[0] : null);
           const bp = (byRef && !BAD_BYL.test(byRef.별표제목 || '') ? byRef : null)
             || (refN && combined2 ? combined2 : null)
-            || (!refN ? bylAll.find(b => /부설주차장/.test(b.별표제목 || '') && /설치/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '') && !/기능\s*유지|규모/.test(b.별표제목 || '')) : null)
-            || (!refN ? bylAll.find(b => /설치대상\s*시설물/.test(b.별표제목 || '')) : null)
-            || (!refN ? bylAll.find(b => /주차/.test(b.별표제목 || '') && /설치\s*기준/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '')) : null);
+            || (true ? bylAll.find(b => /부설주차장/.test(b.별표제목 || '') && /설치/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '') && !/기능\s*유지|규모/.test(b.별표제목 || '')) : null)
+            || (true ? bylAll.find(b => /설치대상\s*시설물/.test(b.별표제목 || '')) : null)
+            || (true ? bylAll.find(b => /주차/.test(b.별표제목 || '') && /설치\s*기준/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '')) : null);
           let text = bp && norm(bp.별표내용).length > 50 ? String(bp.별표내용) : '';
           let fileType = text ? 'text' : null;
           if (!text && bp && bp.별표첨부파일명) {
@@ -448,7 +448,8 @@
             const st = text.search(new RegExp(String.raw`\[?\s*별표\s*` + refN + String.raw`(?![\d의])`)), nx = st >= 0 ? text.slice(st + 4).search(new RegExp(String.raw`\[?\s*(?:별표\s*` + (+refN + 1) + String.raw`(?![\d의])|별지)`)) : -1;
             if (st >= 0) text = text.slice(st, nx >= 0 ? st + 4 + nx : undefined);
           }
-          const P = parseParkingTable(text);
+          let P = parseParkingTable(text);
+          if (!Object.keys(P.units).length && refArt && /(?:㎡|제곱미터)\s*당\s*1\s*대/.test(refArt.text)) { const P2 = parseParkingTable(refArt.text.replace(/(\d{1,2})\.\s*/g, '\n$1. ')); if (Object.keys(P2.units).length) { P = P2; text = refArt.text; fileType = 'article'; } } // 영월: 조문 안에 기준을 직접 적은 곳
           if (natRef && (!Object.keys(P.units).length || refOnlyFactory)) { // 국가 기준 + (있으면) 공장 단서
             const fac = refOnlyFactory ? P.units['공장'] : null, m = refArt.text.match(/다만[^.]{0,40}?공장[^.]{0,40}?(?:시설면적\s*)?([\d,]+)\s*(?:㎡|제곱미터)\s*당\s*1\s*대/);
             const units = {}, raw = {}; for (const u of Object.keys(PARK_USES)) { units[u] = 'national'; raw[u] = '조례 ' + refArt.title + ': 주차장법 시행령 별표1 적용'; }
