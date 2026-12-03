@@ -434,7 +434,11 @@
           const dArt = arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title) && /부설/.test(a.text)) || arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title));
           const ratio = disabledRatio(text) ?? (dArt ? disabledRatio(dArt.text) : null);
           if (Object.keys(P.units).length || ratio) { R.park = { units: P.units, raw: P.raw, byZone: Object.keys(P.byZone).length ? P.byZone : undefined, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src }; break; }
-          if (!R.park) R.park = { units: {}, raw: {}, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src, parseFail: true };
+          // (12/3) 못 읽은 곳은 원인을 볼 수 있게 별표 목록·관련 조문을 남긴다
+          const diag = { byl: [].concat(L?.별표?.별표단위 || []).map(b => ({ n: b.별표번호, kind: b.별표구분, title: norm(b.별표제목 || '').slice(0, 80), len: norm(b.별표내용 || '').length, file: String(b.별표첨부파일명 || '').slice(-40) })).slice(0, 20),
+            arts: arts.filter(a => /주차/.test(a.title) && /설치|기준/.test(a.title + a.text)).map(a => ({ no: a.no, title: a.title, text: a.text.slice(0, 300) })).slice(0, 6), textLen: text.length, textHead: String(text).slice(0, 300), ordin: src.name };
+          if (!R.park) R.park = { units: {}, raw: {}, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src, parseFail: true, diag: [diag] };
+          else if (R.park.parseFail && R.park.diag) R.park.diag.push(diag);
         }
       } catch (e) { R.error = String(e.message || e); env.log('오류', org, R.error); }
       if (i % 20 === 0) env.log(i + '/' + names.length);
