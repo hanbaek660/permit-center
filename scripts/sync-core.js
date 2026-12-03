@@ -420,17 +420,40 @@
         for (const src of srcList('park', org, R)) {
           const L = await getOrd(src.mst);
           const arts = ordinArticles(L);
-          const refArt = arts.find(a => /부설주차장/.test(a.title) && /설치/.test(a.title) && /별표\s*\d+/.test(a.text) && !/비용|면제|인근|기계식/.test(a.title));
-          const refN = refArt ? (refArt.text.match(/설치기준[^.]{0,30}?별표\s*(\d+)/) || refArt.text.match(/별표\s*(\d+)/))[1] : null;
-          const bp = [].concat(L?.별표?.별표단위 || []).find(b => /부설주차장/.test(b.별표제목 || '') && /설치/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '')) || [].concat(L?.별표?.별표단위 || []).find(b => /설치대상\s*시설물/.test(b.별표제목 || '')) || [].concat(L?.별표?.별표단위 || []).find(b => /주차/.test(b.별표제목 || '') && /설치\s*기준/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || ''))
-            || (refN && !BAD_BYL.test((findBylaw(L, refN) || {}).별표제목 || '') ? findBylaw(L, refN) : null);
+          // (12/3) 설치기준 조문을 먼저 찾고, 그 조문이 가리키는 별표를 쓴다. 별표가 한 파일로 묶여 있으면(「별표」「별표1-4」) 그 안에서 해당 별표 부분만 자른다
+          const setArts = arts.filter(a => /부설주차장/.test(a.title) && /설치/.test(a.title) && !/비용|면제|인근|기계식|기능\s*유지|장애인|확보|이용/.test(a.title));
+          const refArt = setArts.find(a => /별표\s*\d+/.test(a.text)) || setArts.find(a => /시행령/.test(a.text)) || null;
+          const refM = refArt ? (refArt.text.match(/설치\s*기준은?[^.]{0,40}?별표\s*(\d+)/) || refArt.text.match(/별표\s*(\d+)\s*(?:와|과)\s*같/) || refArt.text.match(/별표\s*(\d+)/)) : null;
+          const refN = refM ? refM[1] : null;
+          // 「설치기준은 주차장법 시행령 제6조제1항(별표 1)을 따른다/과 같다」 — 조례 자체 표 없이 국가 기준을 쓰는 곳 (영동·의령·장흥·진도 등)
+          const natRef = refArt && /시행령[^.]{0,60}?(?:별표\s*1|제6조\s*제1항)[^.]{0,30}?(?:같다|따른다|의한다|적용)/.test(refArt.text);
+          const refOnlyFactory = natRef && refN && /다만[^.]{0,40}공장[^.]{0,60}별표\s*\d+/.test(refArt.text);
+          const bylAll = [].concat(L?.별표?.별표단위 || []);
+          const combined = bylAll.find(b => /^\[?\s*별표\s*\]?$|^\[?별표\s*,|^별표\s*\d+\s*[-~∼]\s*\d+/.test(norm(b.별표제목 || ''))); // 묶음 파일은 「별표 N」 부분만 자르므로 제목에 요금표 등이 섞여 있어도 쓴다
+          const byRef = refN ? findBylaw(L, refN) : null;
+          const bp = (byRef && !BAD_BYL.test(byRef.별표제목 || '') ? byRef : null)
+            || (refN && combined ? combined : null)
+            || (!refN ? bylAll.find(b => /부설주차장/.test(b.별표제목 || '') && /설치/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '') && !/기능\s*유지|규모/.test(b.별표제목 || '')) : null)
+            || (!refN ? bylAll.find(b => /설치대상\s*시설물/.test(b.별표제목 || '')) : null)
+            || (!refN ? bylAll.find(b => /주차/.test(b.별표제목 || '') && /설치\s*기준/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '')) : null);
           let text = bp && norm(bp.별표내용).length > 50 ? String(bp.별표내용) : '';
           let fileType = text ? 'text' : null;
           if (!text && bp && bp.별표첨부파일명) {
-            try { const by = await env.getBytes(bp.별표첨부파일명.replace(/^http:\/\/www\.law\.go\.kr/, '')); text = await attachmentText(by, env); fileType = by[0] === 0x50 ? 'hwpx' : by[0] === 0xD0 ? 'hwp' : 'other'; await env.sleep(80); }
+            try { const by = await env.getBytes(bp.별표첨부파일명.replace(/^https?:\/\/www\.law\.go\.kr/, '')); text = await attachmentText(by, env); fileType = by[0] === 0x50 ? 'hwpx' : by[0] === 0xD0 ? 'hwp' : 'other'; await env.sleep(80); }
             catch (e) { env.log('첨부 실패', org, e.message); }
           }
+          if (text && refN && bp === combined) { // 묶음 파일에서 「별표 N」 부분만
+            const st = text.search(new RegExp('\[?\s*별표\s*' + refN + '(?![\d의])')), nx = st >= 0 ? text.slice(st + 4).search(new RegExp('\[?\s*(?:별표\s*' + (+refN + 1) + '(?![\d의])|별지)')) : -1;
+            if (st >= 0) text = text.slice(st, nx >= 0 ? st + 4 + nx : undefined);
+          }
           const P = parseParkingTable(text);
+          if (natRef && (!Object.keys(P.units).length || refOnlyFactory)) { // 국가 기준 + (있으면) 공장 단서
+            const fac = refOnlyFactory ? P.units['공장'] : null, m = refArt.text.match(/다만[^.]{0,40}?공장[^.]{0,40}?(?:시설면적\s*)?([\d,]+)\s*(?:㎡|제곱미터)\s*당\s*1\s*대/);
+            const units = {}, raw = {}; for (const u of Object.keys(PARK_USES)) { units[u] = 'national'; raw[u] = '조례 ' + refArt.title + ': 주차장법 시행령 별표1 적용'; }
+            const fu = typeof fac === 'number' ? fac : m && !/이상인\s*공장/.test(m[0]) ? parseFloat(m[1].replace(/,/g, '')) : null;
+            if (fu) { units['공장'] = fu; raw['공장'] = norm(m ? m[0] : (P.raw['공장'] || '')).slice(0, 200); }
+            P.units = units; P.raw = raw; P.byZone = {};
+          }
           const dArt = arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title) && /부설/.test(a.text)) || arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title));
           const ratio = disabledRatio(text) ?? (dArt ? disabledRatio(dArt.text) : null);
           if (Object.keys(P.units).length || ratio) { R.park = { units: P.units, raw: P.raw, byZone: Object.keys(P.byZone).length ? P.byZone : undefined, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src }; break; }
