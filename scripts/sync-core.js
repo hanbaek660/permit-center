@@ -443,7 +443,7 @@
             catch (e) { env.log('첨부 실패', org, e.message); }
           }
           if (text && refN && bp === combined) { // 묶음 파일에서 「별표 N」 부분만
-            const st = text.search(new RegExp('\[?\s*별표\s*' + refN + '(?![\d의])')), nx = st >= 0 ? text.slice(st + 4).search(new RegExp('\[?\s*(?:별표\s*' + (+refN + 1) + '(?![\d의])|별지)')) : -1;
+            const st = text.search(new RegExp(String.raw`\[?\s*별표\s*` + refN + String.raw`(?![\d의])`)), nx = st >= 0 ? text.slice(st + 4).search(new RegExp(String.raw`\[?\s*(?:별표\s*` + (+refN + 1) + String.raw`(?![\d의])|별지)`)) : -1;
             if (st >= 0) text = text.slice(st, nx >= 0 ? st + 4 + nx : undefined);
           }
           const P = parseParkingTable(text);
