@@ -325,22 +325,27 @@
     plan: { queries: ['도시계획 조례', '군계획 조례', '도시·군계획 조례'], ok: n => /(도시|군|도시·군|도시ㆍ군)\s*계획\s*조례$/.test(n) && !/시행규칙|위원회|특별회계|기금/.test(n) },
     bld: { queries: ['건축 조례'], ok: n => /건축\s*조례$/.test(n) && !/관리|심의|안전|미술|디자인|허가|분쟁|자산|문화|기본|에너지|녹색|한옥|공공/.test(n) },
     scape: { queries: ['경관 조례'], ok: n => /경관\s*조례$/.test(n) && !/야간|농촌|산림|하천|공공디자인/.test(n) },
-    park: { queries: ['주차장 설치 및 관리 조례', '주차장 조례', '주차장 설치 및 관리 운영'], ok: n => /주차장/.test(n) && /조례$/.test(n) && !/공영|특별회계|기금|시행규칙|거주자|요금|무료|공유|셔틀|임시|민영|청사|소속기관|부설주차장 관리|개방/.test(n), score: n => (/설치/.test(n) ? 10 : 0) + (/주차장\s*조례$/.test(n) ? 5 : 0) }
+    park: { queries: ['주차장 설치 및 관리 조례', '주차장 조례', '주차장 설치 및 관리 운영'], ok: n => /주차장/.test(n) && /조례$/.test(n) && !/공영|특별회계|기금|시행규칙|거주자|요금|무료|공유|셔틀|임시|민영|청사|소속기관|부설주차장 관리|개방|임산부|이륜|설치비용|산정기준|재생에너지|에너지|지원|관광|유료|전기|친환경|경차|장애인|여성|자전거|화물|건설기계|질서|정보|기계식/.test(n),
+      // (12/3) 「임산부 전용주차장 설치·운영 조례」가 「설치」 점수로 진짜 주차장 조례를 이기던 것 — 이름이 「○○ 주차장 (설치 및 관리) 조례」 꼴이면 가장 높게
+      score: n => (/주차장\s*(?:설치\s*(?:및\s*(?:관리|운영)\s*)?)?조례$/.test(n) ? 20 : 0) + (/설치/.test(n) ? 3 : 0) }
   };
   const METRO = ['서울특별시','부산광역시','대구광역시','인천광역시','광주광역시','대전광역시','울산광역시'];
   const LEGACY = { '전남광주통합특별시': gu => (/^(동구|서구|남구|북구|광산구)$/.test(gu) ? '(구)광주광역시' : '(구)전라남도') };
   const SIDO = ['전남광주통합특별시','서울특별시','부산광역시','대구광역시','인천광역시','광주광역시','대전광역시','울산광역시','세종특별자치시','경기도','강원특별자치도','충청북도','충청남도','전북특별자치도','전라남도','경상북도','경상남도','제주특별자치도'];
 
   async function buildLocal(env, opts = {}) {
-    const lists = {};
+    const lists = {}, alts = {};
     for (const [k, def] of Object.entries(KINDS)) {
-      const map = {};
+      const map = {}; alts[k] = {};
       for (const q of def.queries) for (const it of await searchOrdin(env, q)) {
         const nm = norm(it.자치법규명).replace(/\s*\[[^\]]*\]\s*$/, ''), org = norm(it.지자체기관명);
         if (it.자치법규종류 !== '조례' || !def.ok(nm) || !org) continue;
         const sc = (def.score ? def.score(nm) : 0) - nm.length / 100;
-        if (!map[org] || sc > map[org].sc) map[org] = { name: nm, mst: it.자치법규일련번호, date: it.시행일자, pub: it.공포일자, sc };
+        const cand = { name: nm, mst: it.자치법규일련번호, date: it.시행일자, pub: it.공포일자, sc };
+        (alts[k][org] = alts[k][org] || []).some(x => x.mst === cand.mst) || alts[k][org].push(cand);
+        if (!map[org] || sc > map[org].sc) map[org] = cand;
       }
+      for (const org of Object.keys(alts[k])) alts[k][org].sort((x, y) => y.sc - x.sc);
       lists[k] = map; env.log('[' + k + '] ' + Object.keys(map).length + '건');
     }
     const orgs = new Set([...Object.keys(lists.bld), ...Object.keys(lists.plan), ...Object.keys(lists.park), ...Object.keys(lists.scape)]);
@@ -356,7 +361,8 @@
     const cache = {};
     const getOrd = async (mst) => { if (!cache[mst]) { cache[mst] = (await env.getJSON('/DRF/lawService.do', { target: 'ordin', type: 'JSON', MST: mst })).LawService; await env.sleep(80); } return cache[mst]; };
     const parentsOf = R => [R.parent, R.legacy].filter(Boolean);
-    const srcList = (kind, org, R) => [lists[kind][org]].concat(parentsOf(R).map(x => lists[kind][x])).filter(Boolean);
+    // 주차는 1등 조례에서 별표를 못 읽으면 같은 지자체의 다음 후보 조례도 본다(최대 3개)
+    const srcList = (kind, org, R) => (kind === 'park' ? (alts.park[org] || []).slice(0, 3) : [lists[kind][org]]).concat(parentsOf(R).map(x => lists[kind][x])).filter(Boolean);
     const names = Object.keys(regions).filter(o => !opts.only || opts.only.includes(o));
     let i = 0;
     for (const org of names) {
@@ -410,12 +416,14 @@
           R.scape = { ...S, src, ...(byl.length ? { byl } : {}) }; break;
         }
         // 주차장 조례 (부설주차장 별표)
+        const BAD_BYL = /요금|표지|서식|안내|면제|비용|신청|공영|노상|노외/; // (12/3) 영동 「공영주차장 요금표」·합천 「안내 표지판」을 설치기준으로 잘못 고르던 것
         for (const src of srcList('park', org, R)) {
           const L = await getOrd(src.mst);
           const arts = ordinArticles(L);
           const refArt = arts.find(a => /부설주차장/.test(a.title) && /설치/.test(a.title) && /별표\s*\d+/.test(a.text) && !/비용|면제|인근|기계식/.test(a.title));
           const refN = refArt ? (refArt.text.match(/설치기준[^.]{0,30}?별표\s*(\d+)/) || refArt.text.match(/별표\s*(\d+)/))[1] : null;
-          const bp = [].concat(L?.별표?.별표단위 || []).find(b => /부설주차장/.test(b.별표제목 || '') && /설치/.test(b.별표제목 || '')) || [].concat(L?.별표?.별표단위 || []).find(b => /설치대상\s*시설물/.test(b.별표제목 || '')) || (refN ? findBylaw(L, refN) : null);
+          const bp = [].concat(L?.별표?.별표단위 || []).find(b => /부설주차장/.test(b.별표제목 || '') && /설치/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '')) || [].concat(L?.별표?.별표단위 || []).find(b => /설치대상\s*시설물/.test(b.별표제목 || '')) || [].concat(L?.별표?.별표단위 || []).find(b => /주차/.test(b.별표제목 || '') && /설치\s*기준/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || ''))
+            || (refN && !BAD_BYL.test((findBylaw(L, refN) || {}).별표제목 || '') ? findBylaw(L, refN) : null);
           let text = bp && norm(bp.별표내용).length > 50 ? String(bp.별표내용) : '';
           let fileType = text ? 'text' : null;
           if (!text && bp && bp.별표첨부파일명) {
