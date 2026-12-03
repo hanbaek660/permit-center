@@ -460,10 +460,11 @@
           }
           const dArt = arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title) && /부설/.test(a.text)) || arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title));
           const ratio = disabledRatio(text) ?? (dArt ? disabledRatio(dArt.text) : null);
-          if (Object.keys(P.units).length || ratio) { R.park = { units: P.units, raw: P.raw, byZone: Object.keys(P.byZone).length ? P.byZone : undefined, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src }; break; }
+          if (Object.keys(P.units).length) { R.park = { units: P.units, raw: P.raw, byZone: Object.keys(P.byZone).length ? P.byZone : undefined, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src }; break; }
           // (12/3) 못 읽은 곳은 원인을 볼 수 있게 별표 목록·관련 조문을 남긴다
           const diag = { byl: [].concat(L?.별표?.별표단위 || []).map(b => ({ n: b.별표번호, kind: b.별표구분, title: norm(b.별표제목 || '').slice(0, 80), len: norm(b.별표내용 || '').length, file: String(b.별표첨부파일명 || '').slice(-40) })).slice(0, 20),
             arts: arts.filter(a => /부설/.test(a.title)).concat(arts.filter(a => !/부설/.test(a.title) && /주차/.test(a.title) && /설치|기준/.test(a.title))).map(a => ({ no: a.no, title: a.title, text: a.text.slice(0, 300) })).slice(0, 8), noRef: !refArt && !bp, textLen: text.length, textHead: String(text).slice(0, 300), ordin: src.name };
+          if (R.park && R.park.parseFail && R.park.disabledPct == null && ratio != null) R.park.disabledPct = ratio; // 장애인 비율만 읽은 곳(51곳)도 표는 못 읽은 것으로 남긴다
           if (!R.park) R.park = { units: {}, raw: {}, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src, parseFail: true, diag: [diag] };
           else if (R.park.parseFail && R.park.diag) R.park.diag.push(diag);
         }
