@@ -431,8 +431,10 @@
           const bylAll = [].concat(L?.별표?.별표단위 || []);
           const combined = bylAll.find(b => /^\[?\s*별표\s*\]?$|^\[?별표\s*,|^별표\s*\d+\s*[-~∼]\s*\d+/.test(norm(b.별표제목 || ''))); // 묶음 파일은 「별표 N」 부분만 자르므로 제목에 요금표 등이 섞여 있어도 쓴다
           const byRef = refN ? findBylaw(L, refN) : null;
+          const onlyOne = bylAll.filter(b => !/별지|서식/.test(norm(b.별표제목 || ''))); // 여주: 별표가 「여주시 주차장 조례」 한 파일로만 올라와 있음
+          const combined2 = combined || (refN && !byRef && onlyOne.length === 1 ? onlyOne[0] : null);
           const bp = (byRef && !BAD_BYL.test(byRef.별표제목 || '') ? byRef : null)
-            || (refN && combined ? combined : null)
+            || (refN && combined2 ? combined2 : null)
             || (!refN ? bylAll.find(b => /부설주차장/.test(b.별표제목 || '') && /설치/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '') && !/기능\s*유지|규모/.test(b.별표제목 || '')) : null)
             || (!refN ? bylAll.find(b => /설치대상\s*시설물/.test(b.별표제목 || '')) : null)
             || (!refN ? bylAll.find(b => /주차/.test(b.별표제목 || '') && /설치\s*기준/.test(b.별표제목 || '') && !BAD_BYL.test(b.별표제목 || '')) : null);
@@ -442,7 +444,7 @@
             try { const by = await env.getBytes(bp.별표첨부파일명.replace(/^https?:\/\/www\.law\.go\.kr/, '')); text = await attachmentText(by, env); fileType = by[0] === 0x50 ? 'hwpx' : by[0] === 0xD0 ? 'hwp' : 'other'; await env.sleep(80); }
             catch (e) { env.log('첨부 실패', org, e.message); }
           }
-          if (text && refN && bp === combined) { // 묶음 파일에서 「별표 N」 부분만
+          if (text && refN && bp && bp === combined2) { // 묶음 파일에서 「별표 N」 부분만
             const st = text.search(new RegExp(String.raw`\[?\s*별표\s*` + refN + String.raw`(?![\d의])`)), nx = st >= 0 ? text.slice(st + 4).search(new RegExp(String.raw`\[?\s*(?:별표\s*` + (+refN + 1) + String.raw`(?![\d의])|별지)`)) : -1;
             if (st >= 0) text = text.slice(st, nx >= 0 ? st + 4 + nx : undefined);
           }
@@ -452,6 +454,7 @@
             const units = {}, raw = {}; for (const u of Object.keys(PARK_USES)) { units[u] = 'national'; raw[u] = '조례 ' + refArt.title + ': 주차장법 시행령 별표1 적용'; }
             const fu = typeof fac === 'number' ? fac : m && !/이상인\s*공장/.test(m[0]) ? parseFloat(m[1].replace(/,/g, '')) : null;
             if (fu) { units['공장'] = fu; raw['공장'] = norm(m ? m[0] : (P.raw['공장'] || '')).slice(0, 200); }
+            else if (refOnlyFactory) { delete units['공장']; raw['공장'] = '조례 ' + refArt.title + ': 공장은 별표 ' + refN + ' — 표를 읽지 못해 시행령 기준, 원문 확인'; }
             P.units = units; P.raw = raw; P.byZone = {};
           }
           const dArt = arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title) && /부설/.test(a.text)) || arts.find(a => /장애인/.test(a.title) && /주차/.test(a.title));
@@ -459,7 +462,7 @@
           if (Object.keys(P.units).length || ratio) { R.park = { units: P.units, raw: P.raw, byZone: Object.keys(P.byZone).length ? P.byZone : undefined, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src }; break; }
           // (12/3) 못 읽은 곳은 원인을 볼 수 있게 별표 목록·관련 조문을 남긴다
           const diag = { byl: [].concat(L?.별표?.별표단위 || []).map(b => ({ n: b.별표번호, kind: b.별표구분, title: norm(b.별표제목 || '').slice(0, 80), len: norm(b.별표내용 || '').length, file: String(b.별표첨부파일명 || '').slice(-40) })).slice(0, 20),
-            arts: arts.filter(a => /주차/.test(a.title) && /설치|기준/.test(a.title + a.text)).map(a => ({ no: a.no, title: a.title, text: a.text.slice(0, 300) })).slice(0, 6), textLen: text.length, textHead: String(text).slice(0, 300), ordin: src.name };
+            arts: arts.filter(a => /부설/.test(a.title)).concat(arts.filter(a => !/부설/.test(a.title) && /주차/.test(a.title) && /설치|기준/.test(a.title))).map(a => ({ no: a.no, title: a.title, text: a.text.slice(0, 300) })).slice(0, 8), noRef: !refArt && !bp, textLen: text.length, textHead: String(text).slice(0, 300), ordin: src.name };
           if (!R.park) R.park = { units: {}, raw: {}, disabledPct: ratio, file: fileType, table: bp?.별표제목 || null, fileUrl: bp?.별표첨부파일명 || null, src, parseFail: true, diag: [diag] };
           else if (R.park.parseFail && R.park.diag) R.park.diag.push(diag);
         }
