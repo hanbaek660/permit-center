@@ -823,7 +823,7 @@ function loadScript(src) { return new Promise(function (res, rej) { var s = docu
 var PC_MODE = 'set';
 function openPostcode(mode) {
   PC_MODE = mode === 'add' ? 'add' : 'set';
-  var ready = window.daum && daum.Postcode ? Promise.resolve() : loadScript('https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js');
+  var ready = window.daum && daum.Postcode ? Promise.resolve() : loadScript('https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js');
   ready.then(function () {
     var ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px';
     var box = document.createElement('div'); box.style.cssText = 'background:#fff;color:#222;width:min(540px,100%);height:min(600px,90vh);border-radius:10px;overflow:hidden;display:flex;flex-direction:column';
@@ -831,7 +831,9 @@ function openPostcode(mode) {
     hd.innerHTML = '<span>' + (PC_MODE === 'add' ? '추가할 대지 검색 · 골라 클릭' : '주소 검색 · 대지를 골라 클릭') + '</span>';
     var x = document.createElement('button'); x.type = 'button'; x.textContent = '닫기'; x.style.cssText = 'background:#f3f3f3;color:#222'; x.onclick = function () { ov.remove(); }; hd.appendChild(x);
     var body = document.createElement('div'); body.style.cssText = 'flex:1;min-height:0';
-    box.appendChild(hd); box.appendChild(body); ov.appendChild(box); document.body.appendChild(ov);
+    var tip = document.createElement('div'); tip.style.cssText = 'padding:6px 12px;font-size:12px;line-height:1.5;background:#fff8e1;color:#5d4500;border-bottom:1px solid #eee';
+    tip.textContent = '건물이 없는 빈 땅 번지는 여기서 안 나올 수 있어요. 그럴 땐 창을 닫고 위 주소 칸에 번지까지 직접 쓴 뒤 [입력 주소로 조회]를 누르세요. (리 이름까지만 검색하면 주변 번지가 나와요)';
+    box.appendChild(hd); box.appendChild(tip); box.appendChild(body); ov.appendChild(box); document.body.appendChild(ov);
     ov.addEventListener('click', function (e) { if (e.target === ov) ov.remove(); });
     new daum.Postcode({ width: '100%', height: '100%', oncomplete: function (d) { ov.remove(); pickAddress(d); } }).embed(body, { q: PC_MODE === 'add' ? '' : $('#addrIn').value.trim(), autoClose: false });
   }).catch(function (e) { toast(e.message); });
