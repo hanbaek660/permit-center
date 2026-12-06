@@ -651,6 +651,13 @@ function polyArea(g) { // 경위도(EPSG:4326) 다각형 → 국지 평면 근�
   return polys.reduce(function (s, pl) { return s + ring(pl[0]) - pl.slice(1).reduce(function (h, r) { return h + ring(r); }, 0); }, 0);
 }
 var VW_LAYERS = [['LT_C_UQ111', 'zone'], ['LT_C_UQ112', 'zone'], ['LT_C_UQ113', 'zone'], ['LT_C_UQ114', 'zone'], ['LT_C_UQ121', '경관지구'], ['LT_C_UPISUQ161', '지구단위계획구역'], ['LT_C_UD801', '개발제한구역'], ['LT_C_DAMDAN', '산업단지'], ['LT_C_UQ123', '*'], ['LT_C_UQ124', '*'], ['LT_C_UQ125', '*'], ['LT_C_UQ126', '*'], ['LT_C_UQ128', '*'], ['LT_C_UQ129', '*']];
+/* VWorld 는 한꺼번에 많이 물으면 몇 개를 「인증키 오류」로 돌려보냄 → 조금씩 나눠 묻고, 실패한 것만 잠시 뒤 다시 물음 */
+function vwRetry(path, idx, params) {
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var keyErr = function (j) { var e = j && j.response && j.response.status === 'ERROR' && j.response.error; return !!(e && /KEY/i.test(e.code || '')); };
+  var tryN = function (n) { return vw(path, params).then(function (j) { return keyErr(j) && n < 3 ? wait(500 * (n + 1) + Math.random() * 300).then(function () { return tryN(n + 1); }) : j; }); };
+  return wait(120 * (idx || 0)).then(function () { return tryN(0); });
+}
 function lookupAddress(addr) {
   var out = { addr: addr, uses: [], errs: [] };
   var vwErr = function (j) { return j && j.response && j.response.status === 'ERROR' ? ((j.response.error && (j.response.error.code + ' ' + (j.response.error.text || ''))) || '오류') : ''; };
@@ -664,8 +671,8 @@ function lookupAddress(addr) {
       var parcel = vw('/req/data', { service: 'data', request: 'GetFeature', data: 'LP_PA_CBND_BUBUN', geomFilter: pt, crs: 'EPSG:4326', size: 1, page: 1, errorformat: 'json' }).then(function (j) {
         var f = feats(j)[0]; if (f) { out.pnu = f.properties.pnu; out.parcel = f.properties.addr; out.area = Math.round(polyArea(f.geometry) * 10) / 10; var jm = String(f.properties.jibun || '').match(/([가-힣]+)\s*$/); if (jm) out.jimok = jm[1]; }
       }).catch(function () {});
-      var layers = VW_LAYERS.map(function (L) {
-        return vw('/req/data', { service: 'data', request: 'GetFeature', data: L[0], geomFilter: pt, crs: 'EPSG:4326', geometry: 'false', size: 10, page: 1, errorformat: 'json' }).then(function (j) {
+      var layers = VW_LAYERS.map(function (L, li) {
+        return vwRetry('/req/data', li, { service: 'data', request: 'GetFeature', data: L[0], geomFilter: pt, crs: 'EPSG:4326', geometry: 'false', size: 10, page: 1, errorformat: 'json' }).then(function (j) {
           var e = vwErr(j); if (e) { out.errs.push(L[0] + ': ' + e); return; }
           feats(j).forEach(function (f) { var pr = f.properties || {}; if (L[1] === 'zone' && !pr.uname) return; if (L[1] === '*') { var own = pr.uname || pr.dgm_nm || Object.keys(pr).map(function (k) { return pr[k]; }).filter(function (v) { return typeof v === 'string' && /(지구|구역)$/.test(v); })[0]; if (own && !out.uses.some(function (u) { return u.name === own; })) out.uses.push({ name: own, rel: '포함' }); if (own && /고도지구/.test(own)) out.hd = (pr.dyear || '') + '-' + (pr.dnum || ''); return; } var nm = pr.uname || pr.dgm_nm || pr.dan_name || Object.keys(pr).map(function (k) { return pr[k]; }).filter(function (v) { return typeof v === 'string' && /단지$/.test(v); })[0] || L[1]; out.uses.push({ name: L[1] === 'zone' ? nm : L[1] + (nm && nm !== L[1] ? ' (' + nm + ')' : ''), rel: '포함' }); if (L[1] === 'zone') out.zone1 = nm; });
         }).catch(function (e) { out.errs.push(L[0] + ': ' + e.message); });
