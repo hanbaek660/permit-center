@@ -655,7 +655,7 @@ var VW_LAYERS = [['LT_C_UQ111', 'zone'], ['LT_C_UQ112', 'zone'], ['LT_C_UQ113', 
 function vwRetry(path, idx, params) {
   var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var keyErr = function (j) { var e = j && j.response && j.response.status === 'ERROR' && j.response.error; return !!(e && /KEY/i.test(e.code || '')); };
-  var tryN = function (n) { return vw(path, params).then(function (j) { return keyErr(j) && n < 3 ? wait(500 * (n + 1) + Math.random() * 300).then(function () { return tryN(n + 1); }) : j; }); };
+  var tryN = function (n) { return vw(path, params).then(function (j) { return keyErr(j) && n < 1 ? wait(800 * (n + 1) + Math.random() * 300).then(function () { return tryN(n + 1); }) : j; }); };
   return wait(120 * (idx || 0)).then(function () { return tryN(0); });
 }
 function lookupAddress(addr) {
