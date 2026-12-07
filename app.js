@@ -666,9 +666,12 @@ function vwRetry(path, idx, params) {
 function lookupAddress(addr) {
   var out = { addr: addr, uses: [], errs: [] };
   var vwErr = function (j) { return j && j.response && j.response.status === 'ERROR' ? ((j.response.error && (j.response.error.code + ' ' + (j.response.error.text || ''))) || '오류') : ''; };
-  var search = function (cat) { return vw('/req/search', { service: 'search', request: 'search', version: '2.0', crs: 'EPSG:4326', size: 5, page: 1, query: addr, type: 'address', category: cat, errorformat: 'json' }); };
+  var search = function (cat, q) { return vw('/req/search', { service: 'search', request: 'search', version: '2.0', crs: 'EPSG:4326', size: 5, page: 1, query: q || addr, type: 'address', category: cat, errorformat: 'json' }); };
+  /* 면이 읍으로 바뀐 곳(예: 음성 대소면→대소읍) — 옛 이름으로 넣어도 찾도록 면↔읍 바꿔 한 번 더 */
+  var swapped = /([가-힣]+)면(\s)/.test(addr) ? addr.replace(/([가-힣]+)면(\s)/, '$1읍$2') : /([가-힣]+)읍(\s)/.test(addr) ? addr.replace(/([가-힣]+)읍(\s)/, '$1면$2') : '';
   var item = function (j) { if (j && j.response && j.response.status === 'ERROR') throw new Error('VWorld: ' + (j.response.error ? j.response.error.text : '오류')); return j && j.response && j.response.result && j.response.result.items ? j.response.result.items[0] : null; };
   return search('parcel').then(function (j) { var it = item(j); if (it) return it; return search('road').then(item); })
+    .then(function (it) { if (it || !swapped) return it; return search('parcel', swapped).then(item).then(function (x) { if (x) out.renamed = swapped; return x; }); })
     .then(function (it) {
       if (!it) throw new Error('주소를 찾지 못했습니다');
       out.full = it.address && (it.address.parcel || it.address.road); out.pt = it.point;
@@ -802,7 +805,7 @@ function applyLookup(o) {
     var lotOf = function (t) { var m = String(t || '').match(/(?:^|\s)(산\s*)?(\d+(?:-\d+)?)\s*(?:번지)?\s*$/); return m ? (m[1] ? '산' : '') + m[2] : ''; };
     var isJibun = function (t) { return /(?:동|리|가)\s*(?:산\s*)?\d+(?:-\d+)?\s*(?:번지)?\s*$/.test(String(t || '')); };
     var want = isJibun(o.addr) && isJibun(o.full) ? lotOf(o.addr) : '', got = lotOf(o.full);
-    notes.unshift('대지: ' + o.full + (want && got && want !== got ? ' ⚠ 입력한 번지(' + want + ')와 다른 번지(' + got + ')로 찾아졌습니다 — 번지를 확인하세요' : ''));
+    notes.unshift('대지: ' + o.full + (o.renamed ? ' (읍·면 이름이 바뀐 곳이라 바뀐 이름으로 찾음)' : '') + (want && got && want !== got ? ' ⚠ 입력한 번지(' + want + ')와 다른 번지(' + got + ')로 찾아졌습니다 — 번지를 확인하세요' : ''));
   }
   save(); ensureDetail(p); renderAll();
   return notes;
