@@ -628,7 +628,14 @@ function jsonp(url) {
     s.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + cb; document.head.appendChild(s);
   });
 }
-function vw(path, params) {
+function vw(path, params, n) {
+  return vw1(path, params).then(function (j) {
+    var e = j && j.response && j.response.status === 'ERROR' && j.response.error;
+    if (e && /KEY/i.test(e.code || '') && (n || 0) < 2) return new Promise(function (r) { setTimeout(r, 700 * ((n || 0) + 1) + Math.random() * 400); }).then(function () { return vw(path, params, (n || 0) + 1); });
+    return j;
+  });
+}
+function vw1(path, params) {
   var key = lsGet(KEYSTORE) || (window.VPC_SETTINGS && VPC_SETTINGS.vworldKey); if (!key) return Promise.reject(new Error('VWorld API 키가 아직 등록되지 않아 주소 자동조회가 꺼져 있습니다. 상단 [관리자] 로그인 → VWorld 키 붙여넣기 → [전체 직원에게 적용]'));
   var doms = VW_DOM ? [VW_DOM] : [location.origin, location.origin + location.pathname.replace(/[^/]*$/, ''), location.origin + '/'];
   var go = function (i) {
@@ -654,9 +661,7 @@ var VW_LAYERS = [['LT_C_UQ111', 'zone'], ['LT_C_UQ112', 'zone'], ['LT_C_UQ113', 
 /* VWorld 는 한꺼번에 많이 물으면 몇 개를 「인증키 오류」로 돌려보냄 → 조금씩 나눠 묻고, 실패한 것만 잠시 뒤 다시 물음 */
 function vwRetry(path, idx, params) {
   var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-  var keyErr = function (j) { var e = j && j.response && j.response.status === 'ERROR' && j.response.error; return !!(e && /KEY/i.test(e.code || '')); };
-  var tryN = function (n) { return vw(path, params).then(function (j) { return keyErr(j) && n < 1 ? wait(800 * (n + 1) + Math.random() * 300).then(function () { return tryN(n + 1); }) : j; }); };
-  return wait(120 * (idx || 0)).then(function () { return tryN(0); });
+  return wait(120 * (idx || 0)).then(function () { return vw(path, params); });
 }
 function lookupAddress(addr) {
   var out = { addr: addr, uses: [], errs: [] };
@@ -793,7 +798,12 @@ function applyLookup(o) {
   var LK = {}; if (hm || (typeof hv !== 'undefined' && hv)) { LK.hLimit = 1; LK.hLimitSrc = 1; } if (aslM) LK.aslLimit = 1; if (p.heightDistrict) LK.heightDistrict = 1; if (p.flightZone) LK.flightZone = 1;
   p.locks = {}; p.lockOrig = {}; Object.keys(LK).forEach(function (k) { p.locks[k] = true; p.lockOrig[k] = p[k]; });
   if (Object.keys(LK).length) notes.push('법규 높이값 잠금 (수정하려면 칸 옆 [수정] 클릭)');
-  if (o.full) notes.unshift('대지: ' + o.full);
+  if (o.full) {
+    var lotOf = function (t) { var m = String(t || '').match(/(?:^|\s)(산\s*)?(\d+(?:-\d+)?)\s*(?:번지)?\s*$/); return m ? (m[1] ? '산' : '') + m[2] : ''; };
+    var isJibun = function (t) { return /(?:동|리|가)\s*(?:산\s*)?\d+(?:-\d+)?\s*(?:번지)?\s*$/.test(String(t || '')); };
+    var want = isJibun(o.addr) && isJibun(o.full) ? lotOf(o.addr) : '', got = lotOf(o.full);
+    notes.unshift('대지: ' + o.full + (want && got && want !== got ? ' ⚠ 입력한 번지(' + want + ')와 다른 번지(' + got + ')로 찾아졌습니다 — 번지를 확인하세요' : ''));
+  }
   save(); ensureDetail(p); renderAll();
   return notes;
 }
