@@ -988,6 +988,64 @@ function renderReport() {
     '<section class="card"><h3>심의 전 준비 로드맵</h3>' + PH.map(function (ph, i) { var s = steps.filter(function (x) { return x.phase === i; }); return s.length ? '<div class="phase"><h4>' + ph + '</h4><ul>' + s.map(function (x) { var d = !!dn[x.k] || isDone(x.r.id); return '<li' + (d ? ' class="done"' : '') + '><label><input type="checkbox" data-done="' + x.k + '"' + (d ? ' checked' : '') + (isDone(x.r.id) ? ' disabled' : '') + '> <span class="tag">' + esc(x.r.name) + '</span><span class="txt">' + esc(x.t) + '</span></label></li>'; }).join('') + '</ul></div>' : ''; }).join('') + '</section>' +
     '<p class="disc">판정 근거: 국가법령정보센터 원문(법령 ' + esc(D.national ? D.national.updated : '-') + ' 동기화) + ' + esc(R ? p.region + ' 조례' : '지자체 미선택') + '. 심의(경관·건축위원회)는 대상 여부까지 판정하며 의결 결과는 위원 판단입니다.</p>';
 }
+// (12/9) 법규검토서 — 대지·건축 개요, 법규 수치, 인허가·심의 대상 판정을 A4 문서로 (숨은 틀에 그려 인쇄·PDF 저장)
+function lawReportHTML(prj) {
+  var p = prj.p, app = applicability(p), nums = numericChecks(prj), R = regionOf(p), today = new Date();
+  var ymd = today.getFullYear() + '-' + ('0' + (today.getMonth() + 1)).slice(-2) + '-' + ('0' + today.getDate()).slice(-2);
+  var m2 = function (v) { return num(v) > 0 ? fmt(num(v), 2) + '㎡' : '-'; };
+  var site = num(p.siteArea), one = (p.parcels || []).reduce(function (s, x) { return s + (num(x.area) || 0); }, 0);
+  var info = [['대지위치', p.address || '-'], ['지목', p.landCat || '-'], ['지자체', R ? p.region : '-'], ['용도지역', p.zone || '-'],
+    ['대지면적', m2(p.siteArea) + (one && site > one * 1.02 ? ' (여러 필지 합계 · 조회 필지 ' + fmt(one, 1) + '㎡)' : '')], ['건축면적', m2(p.bldgArea)],
+    ['연면적', m2(p.gfa) + (num(p.gfaFar) && num(p.gfaFar) !== num(p.gfa) ? ' (용적률 산정용 ' + m2(p.gfaFar) + ')' : '')], ['층수', '지상 ' + (num(p.floorsAbove) || '-') + '층 / ' + (num(p.floorsBelow) ? '지하 ' + num(p.floorsBelow) + '층' : '지하 없음')],
+    ['높이', num(p.height) ? fmt(num(p.height), 1) + 'm' : '-'], ['주용도', p.use || '-'], ['공사 종류', p.work || '-'], ['건축주', p.owner || '-']];
+  var pill = function (t, c) { return '<span class="pl ' + c + '">' + esc(t) + '</span>'; };
+  var fails = nums.filter(function (n) { return n.ok === false; }), empty = nums.filter(function (n) { return n.ok == null; });
+  var ids = Object.keys(app), reqs = REVIEWS.filter(function (r) { return app[r.id] && app[r.id].lvl === 'req'; }), asks = REVIEWS.filter(function (r) { return app[r.id] && app[r.id].lvl === 'ask'; });
+  var sum = (fails.length ? '<b>기준 미달 ' + fails.length + '건</b>(' + esc(fails.map(function (n) { return n.label; }).join(', ')) + ') — 설계 수정 필요. ' : nums.length && !empty.length ? '법규 수치 <b>모두 적합</b>. ' : nums.length ? '입력된 수치는 ' + (nums.length - empty.length) + '건 모두 적합, 값이 없는 항목 ' + empty.length + '건. ' : '면적이 입력되지 않아 수치 검토 없음. ') +
+    (app.permit ? '인허가는 <b>' + esc(app.permit.label ? '건축' + app.permit.label : '건축허가·신고') + '</b>. ' : '') +
+    (reqs.length ? '대상: ' + esc(reqs.map(function (r) { return r.name; }).join(', ')) + '. ' : '') + (asks.length ? '<b>답변 필요 ' + asks.length + '건</b>(' + esc(asks.map(function (r) { return r.name; }).join(', ')) + '). ' : '') +
+    '비대상 ' + ids.filter(function (k) { return app[k].lvl === 'no'; }).length + '건.';
+  var chk = [];
+  if (!p.pnu) chk.push('주소 조회가 되지 않았음 — 용도지역·지역지구를 토지이용계획확인서로 확인');
+  var lotOf = function (t) { var m = String(t || '').match(/(?:^|\s)(산\s*)?(\d+(?:-\d+)?)\s*(?:번지)?\s*$/); return m ? (m[1] ? '산' : '') + m[2] : ''; };
+  var isJb = function (t) { return /(?:동|리|가)\s*(?:산\s*)?\d+(?:-\d+)?\s*(?:번지)?\s*$/.test(String(t || '')); };
+  if (p.pnu && (p.parcels || []).some(function (x) { return isJb(x.addr) && isJb(x.full) && lotOf(x.addr) !== lotOf(x.full); })) chk.push('입력한 번지와 다른 번지로 조회됨 — 실제 대지 번지를 토지대장으로 확인');
+  if (one && site > one * 1.02) chk.push('대지면적 ' + fmt(site, 1) + '㎡는 여러 필지 합계 — 나머지 필지도 [필지 추가]로 넣어 용도지역·지역지구 확인');
+  (p.landUses || []).forEach(function (u) { if (/성장관리계획|지구단위계획|개발제한|군사|문화|비행/.test(u)) chk.push(u + ' — 해당 계획·법령의 추가 기준 확인'); });
+  fails.forEach(function (n) { chk.push(n.label + ' 미달 (' + n.val + ' / ' + n.lim + ') → 설계 수정'); });
+  empty.forEach(function (n) { chk.push(n.label + ' 계획값 미입력 — 기준: ' + n.lim); });
+  asks.forEach(function (r) { (app[r.id].asks || []).forEach(function (q) { chk.push('[' + r.name + '] ' + q.label); }); });
+  var css = '@page{size:A4;margin:14mm 13mm}body{font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif;font-size:9.6pt;color:#111;line-height:1.45;margin:0}h1{font-size:18pt;text-align:center;letter-spacing:6px;margin:0 0 2px}.sub{text-align:center;color:#555;margin-bottom:10px}h2{font-size:11pt;border-left:4px solid #1f4e79;padding-left:7px;margin:14px 0 6px;break-after:avoid}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:4px 6px;vertical-align:top}th{background:#eef2f7;font-weight:600}.kv th{width:14%;text-align:left}.kv td{width:36%}.sum{border:2px solid #1f4e79;background:#f4f8fc;padding:8px 10px}.pl{display:inline-block;padding:0 6px;border-radius:8px;font-size:8.6pt;white-space:nowrap}.ok{background:#dff2e3;color:#16632f}.req{background:#fde9cf;color:#8a4b00}.no{background:#eceff3;color:#555}.bad{background:#fbdcdc;color:#a00}.cond{background:#e8e3fb;color:#4b3b99}.law{color:#555;font-size:8.6pt}ol{margin:4px 0;padding-left:18px}li{margin:2px 0}.foot{margin-top:12px;color:#555;font-size:8.2pt;border-top:1px solid #ccc;padding-top:6px}tr{break-inside:avoid}.c{text-align:center}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}';
+  var h = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>법규검토서_' + esc((p.name || '').replace(/[\\/:*?"<>|]/g, '')) + '_' + ymd.slice(2).replace(/-/g, '') + '</title><style>' + css + '</style></head><body>' +
+    '<h1>법 규 검 토 서</h1><div class="sub">' + esc(p.name || '') + ' · 검토일 ' + ymd + ' · 가상인허가센터 자동 검토</div><div class="sum"><b>검토 결과</b> — ' + sum + '</div>' +
+    '<h2>1. 대지 및 건축 개요</h2><table class="kv">';
+  for (var i = 0; i < info.length; i += 2) h += '<tr>' + info.slice(i, i + 2).map(function (kv) { return '<th>' + esc(kv[0]) + '</th><td>' + esc(kv[1]) + '</td>'; }).join('') + '</tr>';
+  h += '</table>';
+  var sn = 1, H2 = function (t, st) { return '<h2' + (st ? ' style="' + st + '"' : '') + '>' + (++sn) + '. ' + t + '</h2>'; };
+  if ((p.landUses || []).length) h += H2('토지이용계획 (지역·지구 등)') + '<table><tr><td>' + p.landUses.map(esc).join(' · ') + '</td></tr></table>';
+  h += H2('법규 수치 검토') + (nums.length ? '<table><tr><th style="width:16%">항목</th><th>법정·조례 기준</th><th style="width:20%">계획</th><th style="width:9%">판정</th></tr>' + nums.map(function (n) {
+    var r = REVIEWS.filter(function (x) { return x.id === n.rid; })[0];
+    return '<tr><td><b>' + esc(n.label) + '</b><div class="law">' + esc(r ? r.name : '') + '</div></td><td>' + esc(n.lim) + (n.note ? '<div class="law">' + esc(n.note) + '</div>' : '') + '</td><td>' + esc(n.val) + '</td><td class="c">' + (n.ok === true ? pill('적합', 'ok') : n.ok === false ? pill('미달', 'bad') : pill('값 입력', 'cond')) + '</td></tr>';
+  }).join('') + '</table>' : '<p>대지면적·건축면적·연면적을 입력하면 표시됩니다.</p>');
+  var order = { req: 0, ask: 1, no: 2 };
+  h += H2('인허가·심의 대상 판정', 'break-before:page') + '<table><tr><th style="width:12%">판정</th><th style="width:18%">항목</th><th>사유</th><th style="width:25%">근거</th></tr>' +
+    REVIEWS.filter(function (r) { return app[r.id]; }).sort(function (a, b) { return order[app[a.id].lvl] - order[app[b.id].lvl]; }).map(function (r) {
+      var a = app[r.id], L = LVL[a.lvl];
+      return '<tr><td class="c">' + pill(L[0] + (a.label ? ' · ' + a.label : ''), a.lvl === 'req' ? 'req' : a.lvl === 'ask' ? 'cond' : 'no') + '</td><td><b>' + esc(r.name) + '</b></td><td>' + ((a.why || []).length ? a.why : (a.asks || []).map(function (q) { return '확인 필요: ' + q.label; })).slice(0, 3).map(esc).join('<br>') + '</td><td class="law">' + esc(r.law) + '</td></tr>';
+    }).join('') + '</table>';
+  if (chk.length) h += H2('확인 필요 사항') + '<ol>' + chk.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>';
+  h += '<div class="foot">판정 근거: 국가법령정보센터 법령 원문(' + esc(D.national ? D.national.updated : '-') + ' 동기화) + ' + esc(R ? p.region + ' 조례' : '지자체 미선택') + '. 토지이용계획은 VWorld·토지이음 조회값. 본 검토서는 계획 단계 사전 검토용이며, 최종 판단은 인허가권자 협의 및 법령 원문 확인에 따릅니다.</div></body></html>';
+  return h;
+}
+function printLawReport() {
+  var old = document.getElementById('lawRepFrame'); if (old) old.remove();
+  var fr = document.createElement('iframe'); fr.id = 'lawRepFrame'; fr.setAttribute('aria-hidden', 'true');
+  fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+  document.body.appendChild(fr);
+  var d = fr.contentWindow.document; d.open(); d.write(lawReportHTML(cur())); d.close();
+  setTimeout(function () { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { toast('인쇄 창을 열지 못했습니다'); } }, 300);
+}
+window.__lawReportHTML = function () { return lawReportHTML(cur()); };
 function renderLocal() {
   var p = cur().p, R = regionOf(p), det = regionDetail(p), box = $('#localBox');
   if (!R) { box.innerHTML = '<p class="empty">① 프로젝트 정보에서 지자체를 선택하거나 주소를 조회하세요.</p>'; return; }
@@ -1122,6 +1180,7 @@ document.addEventListener('DOMContentLoaded', function () {
       .catch(function () { toast('올바른 백업 파일이 아닙니다'); }); e.target.value = '';
   });
   $('#copyPrompt').addEventListener('click', function () { var t = claudePrompt(); navigator.clipboard.writeText(t).then(function () { toast('복사됨 — Claude에 붙여넣고 도서 PDF를 첨부하세요'); }).catch(function () { $('#promptOut').value = t; $('#promptOut').hidden = false; $('#promptOut').select(); }); });
+  $('#lawRepBtn').addEventListener('click', printLawReport);
   $('#printBtn').addEventListener('click', function () { $('.tabs button[data-tab="report"]').click(); setTimeout(function () { window.print(); }, 100); });
 
   renderAll();
