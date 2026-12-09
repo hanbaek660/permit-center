@@ -98,11 +98,12 @@ function limits(p) {
     var zcls = zoneClasses(p.zone), hit = pz.filter(function (row) { return !row.etc && zoneLabelHit(row.z, p.zone, zcls); })[0] || pz.filter(function (row) { return row.etc; })[0];
     if (hit) { parkUnit = hit.u; parkSrc = '조례 별표(' + hit.z + ')'; }
   } else if (pz) parkSrc = '조례 별표(' + pz[0].z + ' 기준 — 용도지역을 넣으면 맞는 줄 적용)';
+  else if (typeof pu === 'number') { /* (12/9) 조례 별표 값 그대로 — 위에서 정함. 이 줄이 없어서 아래 국가 기준이 덮어쓰던 문제 */ }
   else if (pu === 'national') { parkUnit = natUnit(p.use); parkSrc = '조례 → 주차장법 시행령 별표1'; }
   else if (r && r.park && typeof r.park['기타'] === 'number' && !PARK_NAT[p.use]) { parkUnit = r.park['기타']; parkSrc = '조례 별표(그 밖의 건축물)'; }
   else { parkUnit = natUnit(p.use); parkSrc = r && r.has && r.has.park ? '조례에 별도 항목 없음 → 주차장법 시행령 별표1' : '주차장법 시행령 별표1'; }
   var mix = (p.zoneMix || []).filter(function (m) { return m.area > 0 && ZONES[m.zone]; });
-  if (mix.length > 1) {
+  if (mix.length > 1 && mix.some(function (m) { return m.zone === p.zone; })) { // (12/9) 용도지역을 직접 바꾸면 예전 필지 혼재 정보는 안 씀
     var tot = mix.reduce(function (a, m) { return a + m.area; }, 0), small = Math.min.apply(null, mix.map(function (m) { return m.area; }));
     var zv = function (z, k) { return (k === 'b' ? ordV(z, 'bcr') || ZONES[z][0] : ordV(z, 'far') || ZONES[z][1]); };
     var wb = Math.round(mix.reduce(function (a, m) { return a + zv(m.zone, 'b') * m.area; }, 0) / tot * 100) / 100, wf = Math.round(mix.reduce(function (a, m) { return a + zv(m.zone, 'f') * m.area; }, 0) / tot * 100) / 100;
@@ -218,7 +219,7 @@ function applicability(p) {
   else if (newish && NON_URBAN.indexOf(p.zone) >= 0 && gfa > 0 && gfa < 200 && fl < 3 && !p.districtPlan) { kind = '신고'; why.push('관리·농림·자연환경보전지역 연면적 200㎡ 미만·3층 미만 → 신고 (제14조제1항제2호)'); }
   else if (newish && gfa > 0 && gfa <= 100) { kind = '신고'; why.push('연면적 합계 100㎡ 이하 건축물 → 신고 (건축법 제14조제1항제5호, 시행령 제11조제3항제1호)'); }
   else if (p.work === '대수선' && gfa < 200 && fl < 3) { kind = '신고'; why.push('연면적 200㎡ 미만·3층 미만 대수선 → 신고'); }
-  else if (p.use === '공장' && (/공업/.test(p.zone) || p.industrialComplex || p.districtPlan) && fl <= 2 && gfa > 0 && gfa <= 500) { kind = '신고'; why.push('공업지역·산업단지·산업형 지구단위계획구역 2층 이하·연면적 500㎡ 이하 공장 → 신고 (시행령 제11조)'); }
+  else if (newish && p.use === '공장' && (/공업/.test(p.zone) || p.industrialComplex || p.districtPlan) && fl <= 2 && gfa > 0 && gfa <= 500) { kind = '신고'; why.push('공업지역·산업단지·산업형 지구단위계획구역 2층 이하·연면적 500㎡ 이하 공장 → 신고 (시행령 제11조)'); }
   else if (p.work === '용도변경') { kind = '용도변경'; why.push('상위 시설군으로 변경 → 허가, 하위 시설군 → 신고, 같은 시설군 → 건축물대장 기재변경 (건축법 제19조)'); }
   else why.push('신고 요건(85㎡ 증축, 연면적 100㎡ 이하, 비도시 200㎡ 미만, 산업단지 500㎡ 이하 공장 등)에 해당하지 않음 → 건축허가');
   if (fl >= 21 || gfa >= 100000) why.push('21층 이상 또는 연면적 10만㎡ 이상 → 특별시장·광역시장 허가 / 도는 도지사 사전승인');
@@ -245,8 +246,8 @@ function applicability(p) {
   var zebWork = ['신축', '재축', '개축'].indexOf(p.work) >= 0 || (p.work === '증축' && p.separateAdd);
   if (pub && zebWork && r.energy.lvl === 'req' && p.use !== '단독주택') {
     if (p.use === '공동주택') { if (num(p.households) >= 30) { lvl = 'req'; why.push('공공 공동주택 30세대 이상 → ZEB 인증 의무 (시행령 별표1)'); } else why.push('공공 공동주택 30세대 미만 → 비대상'); }
-    else if (gfa >= 1000) { lvl = 'req'; why.push('공공(국가·지자체·공공기관·교육감·공공주택사업자) 연면적 1천㎡ 이상 → ZEB 4등급 이상 (시행령 제12조제4항제1호)'); }
-    else if (gfa >= 500) { lvl = 'req'; why.push('공공 연면적 500㎡ 이상 → ZEB 5등급 이상 (시행령 제12조제4항제2호)'); }
+    else if ((p.work === '증축' ? A : gfa) >= 1000) { lvl = 'req'; why.push('공공(국가·지자체·공공기관·교육감·공공주택사업자) 연면적 1천㎡ 이상 → ZEB 4등급 이상 (시행령 제12조제4항제1호)'); }
+    else if ((p.work === '증축' ? A : gfa) >= 500) { lvl = 'req'; why.push('공공 연면적 500㎡ 이상 → ZEB 5등급 이상 (시행령 제12조제4항제2호)'); }
     else why.push('공공이지만 연면적 500㎡ 미만 → 비대상');
   } else why.push(pub ? '신축·재축·전부개축·별동증축이 아니거나 에너지절약계획서 대상 아님 → 비대상' : '인증 의무는 공공(국가·지자체·공공기관·교육감·공공주택사업자)만 해당 (시행령 별표1) → 민간 비대상');
   r.zeb = { lvl: lvl, why: why };
@@ -675,6 +676,12 @@ function lookupAddress(addr) {
     .then(function (it) {
       if (!it) throw new Error('주소를 찾지 못했습니다');
       out.full = it.address && (it.address.parcel || it.address.road); out.pt = it.point;
+      // 도로명으로 찾으면 지번이 「역삼동 737」처럼 시·군·구 없이 옴 → 도로명 주소 앞부분(시·도 ~ 읍·면)을 붙인다
+      if (it.address && it.address.parcel && it.address.road && !/^\S+(?:시|도)\s/.test(it.address.parcel)) {
+        var rt = it.address.road.split(/\s+/), ri = rt.findIndex(function (t, k) { return k > 0 && /(?:로|길)(?:\d+[가-힣]*)?$/.test(t); });
+        var pre = ri > 0 ? rt.slice(0, ri) : [], dup = pre.indexOf(it.address.parcel.split(/\s+/)[0]); if (dup >= 0) pre = pre.slice(0, dup);
+        if (pre.length) out.full = pre.join(' ') + ' ' + it.address.parcel;
+      }
       var pt = 'POINT(' + it.point.x + ' ' + it.point.y + ')';
       var parcel = vw('/req/data', { service: 'data', request: 'GetFeature', data: 'LP_PA_CBND_BUBUN', geomFilter: pt, crs: 'EPSG:4326', size: 1, page: 1, errorformat: 'json' }).then(function (j) {
         var f = feats(j)[0]; if (f) { out.pnu = f.properties.pnu; out.parcel = f.properties.addr; out.area = Math.round(polyArea(f.geometry) * 10) / 10; var jm = String(f.properties.jibun || '').match(/([가-힣]+)\s*$/); if (jm) out.jimok = jm[1]; }
@@ -755,7 +762,7 @@ function applyLookup(o) {
   p.address = o.full || o.addr; p.pnu = o.pnu || ''; p.landUses = E && E.marks.length ? E.marks.slice() : (o.uses || []).map(function (u) { return u.name + (u.rel ? '(' + u.rel + ')' : ''); });
   if (E) { p.eumPrice = E.price; p.eumMark3 = E.m3; }
   var z = Object.keys(ZONES).filter(function (k) { return names.indexOf(k) >= 0; })[0] || Object.keys(ZONES).filter(function (k) { return nospace(o.zone1) === k; })[0];
-  if (z) { p.zone = z; notes.push('용도지역: ' + z); } else notes.push('용도지역 미검출' + (o.errs && o.errs.length ? ' (' + o.errs[0] + ')' : (o.zone1 ? ' (' + o.zone1 + ' — 목록에 없음)' : ' (해당 좌표에 용도지역 도형 없음)')) + ' → 아래에서 직접 선택');
+  if (z) { p.zone = z; notes.push('용도지역: ' + z); } else notes.push('용도지역 미검출' + (o.errs && o.errs.length ? (o.errs.some(function (e) { return /INCORRECT_KEY/.test(e); }) ? ' (VWorld 일시 오류 — [입력 주소로 조회]를 한 번 더 누르세요)' : ' (' + o.errs[0] + ')') : (o.zone1 ? ' (' + o.zone1 + ' — 목록에 없음)' : ' (해당 좌표에 용도지역 도형 없음)')) + ' → 아래에서 직접 선택');
   if (o.zoneMix && Object.keys(o.zoneMix).length > 1) { var zs = Object.keys(o.zoneMix).sort(function (a, b) { return o.zoneMix[b] - o.zoneMix[a]; }); if (ZONES[zs[0]]) p.zone = zs[0]; p.zoneMix = zs.map(function (k) { return { zone: k, area: Math.round(o.zoneMix[k] * 10) / 10 }; }); notes.push('용도지역 혼재: ' + zs.map(function (k) { return k + ' ' + fmt(o.zoneMix[k]) + '㎡'; }).join(' + ') + ' → 건폐율·용적률 가중평균, 그 밖의 건축제한은 가장 넓은 ' + zs[0] + ' 기준 (국토계획법 제84조)'); }
   else p.zoneMix = [];
   p.landscapeDistrict = names.some(function (n) { return /경관지구/.test(n); });
@@ -785,7 +792,10 @@ function applyLookup(o) {
   if (names.some(function (n) { return /비행안전|비행장|공항/.test(n); })) p.flightZone = true;
   var exz = names.filter(function (n) { return /자연취락지구|개발진흥지구|기반시설부담구역|준산업단지|공장입지유도지구/.test(n); });
   if (exz.length) { p.devCmteEx = '예'; notes.push(exz[0] + ' → 개발행위 도시계획위원회 심의 예외 해당'); }
-  if (E && E.area && (!p.siteArea || p.siteAreaAuto !== false)) { p.siteArea = String(E.area); p.siteAreaAuto = true; notes.push('대지면적(토지대장' + (o.multi ? ', ' + o.multi + '필지 합산' : '') + '): ' + fmt(E.area) + '㎡'); }
+  // (12/9) 업무프로세스가 보낸 대지면적이 조회한 한 필지보다 크면 여러 필지 합계로 보고 그대로 둔다
+  var hbA = num(p.hbSiteArea), oneA = (E && E.area) || num(o.area);
+  if (hbA && !o.multi && oneA && hbA > oneA * 1.02 && nospace(o.addr) === nospace(p.hbAddr || '')) { p.siteArea = String(hbA); p.siteAreaAuto = false; notes.push('대지면적: 업무프로세스에서 받은 여러 필지 합계 ' + fmt(hbA) + '㎡ 사용 (조회한 이 필지는 ' + fmt(oneA) + '㎡ — 다른 필지는 [필지 추가]로 넣으면 용도지역·지역지구도 함께 확인)'); }
+  else if (E && E.area && (!p.siteArea || p.siteAreaAuto !== false)) { p.siteArea = String(E.area); p.siteAreaAuto = true; notes.push('대지면적(토지대장' + (o.multi ? ', ' + o.multi + '필지 합산' : '') + '): ' + fmt(E.area) + '㎡'); }
   else if (o.area && (!p.siteArea || p.siteAreaAuto !== false)) { p.siteArea = String(o.area); p.siteAreaAuto = true; notes.push('대지면적(지적도 도형 계산, 공부면적과 소폭 차이 가능): ' + fmt(num(o.area)) + '㎡'); }
   if (E && E.price) notes.push('공시지가 ' + E.price);
   var best = matchRegion(p.address); if (best) { p.region = best; notes.push('지자체: ' + best); }
@@ -1051,7 +1061,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   document.addEventListener('input', function (e) {
     var el = e.target, p = cur().p;
-    if (el.dataset.f) { p[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; if (el.dataset.f === 'siteArea') p.siteAreaAuto = false; if (['height', 'eaves', 'span', 'northDist', 'cutFill', 'hLimit'].indexOf(el.dataset.f) >= 0 && num(el.value) > 300) { p[el.dataset.f] = String(Math.round(num(el.value)) / 1000); toast(el.value + ' → ' + p[el.dataset.f] + 'm 로 바꿨습니다 (mm로 입력된 것으로 판단, 이 칸은 m 단위)'); } if (el.dataset.f === 'hLimit') p.hLimitNote = ''; if (el.dataset.f === 'name') renderProjectSel(); if (el.dataset.f === 'use') bindForm(); }
+    if (el.dataset.f) { p[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; if (el.dataset.f === 'siteArea') { p.siteAreaAuto = false; p.hbSiteArea = ''; } if (['height', 'eaves', 'span', 'northDist', 'cutFill', 'hLimit'].indexOf(el.dataset.f) >= 0 && num(el.value) > 300) { p[el.dataset.f] = String(Math.round(num(el.value)) / 1000); toast(el.value + ' → ' + p[el.dataset.f] + 'm 로 바꿨습니다 (mm로 입력된 것으로 판단, 이 칸은 m 단위)'); } if (el.dataset.f === 'hLimit') p.hLimitNote = ''; if (el.dataset.f === 'name') renderProjectSel(); if (el.dataset.f === 'use') bindForm(); }
     else if (el.dataset.bf) { p.bf[el.dataset.bf] = el.value; }
     else return;
     if (el.closest('.ask')) { save(); renderAll(); return; }
@@ -1143,9 +1153,13 @@ function hbpReceive() {
   var name = String(d.pj || '업무프로세스 프로젝트');
   var prj = state.projects.filter(function (x) { return x.hbPj === name; })[0];
   if (!prj) { prj = newProject(name); prj.hbPj = name; state.projects.push(prj); }
-  var p = prj.p, f = d.f || {}, n = 0;
+  var p = prj.p, f = d.f || {}, n = 0, oldAddr = p.address, oldGfa = p.gfa;
   HBP_FIELDS.forEach(function (k) { var v = f[k]; if (v === '' || v == null) return; p[k] = v; n++; });
-  if (f.gfa && !p.gfaFar) p.gfaFar = f.gfa;
+  // (12/9) 주소가 바뀌었으면 예전 필지의 조회 결과를 지운다 — 조회가 안 돼도 예전 땅 정보가 「조회됨」으로 돌아가지 않게
+  if (f.address && nospace(f.address) !== nospace(oldAddr)) { p.pnu = ''; p.parcels = []; p.zoneMix = []; p.landUses = []; }
+  // 용적률 연면적이 비었거나 예전에 연면적을 그대로 옮긴 값이면 새 연면적으로
+  if (f.gfa && (!p.gfaFar || p.gfaFar === oldGfa)) p.gfaFar = f.gfa;
+  p.hbSiteArea = f.siteArea || ''; p.hbAddr = f.address || p.address; // 여러 필지 합계일 수 있음 — 조회한 한 필지 면적으로 덮지 않게 (applyLookup)
   prj.hbZone = !!f.zone; // 용도지역을 받았는지 — 못 받았고 조회도 못 하면 센터 기본값이라 돌려보내지 않는다
   delete prj.hbSentAt;
   p.name = name; state.cur = prj.id; save();
@@ -1168,10 +1182,10 @@ function hbpOut(prj, auto) {
   var p = prj.p, app = applicability(p), L = limits(p);
   var rv = REVIEWS.map(function (r) { var a = app[r.id] || {}; return { id: r.id, t: r.name, lvl: a.lvl || '', why: (a.why || []).slice(0, 4) }; });
   return { kind: 'hb-permit-center', v: 1, at: new Date().toISOString(), pj: prj.hbPj || p.name, src: (D.meta && D.meta.updated) || '',
-    f: { address: p.address, region: p.region, zone: p.zone, landUses: p.landUses || [], landCat: p.landCat || '', siteArea: p.siteArea, gfa: p.gfa, bldgArea: p.bldgArea, floorsAbove: p.floorsAbove, height: p.height, use: p.use, owner: p.owner,
+    f: { address: p.address, region: p.region, zone: p.zone, landUses: p.landUses || [], landCat: p.landCat || '', siteArea: p.siteArea, gfa: p.gfa, bldgArea: p.bldgArea, floorsAbove: p.floorsAbove, floorsBelow: p.floorsBelow, height: p.height, use: p.use, owner: p.owner, work: p.work, gfaFar: p.gfaFar, excavation: p.excavation, hvac: p.hvac,
       industrialComplex: !!p.industrialComplex, icName: p.industrialComplex ? (p.icName || '') : '', landscapeDistrict: !!p.landscapeDistrict, keyLandscapeArea: !!p.keyLandscapeArea, districtPlan: !!p.districtPlan, greenbelt: !!p.greenbelt, hLimit: p.hLimit || '', looked: !!p.pnu,
       zoneOk: auto ? !!(p.pnu || prj.hbZone) : true },
-    lim: { bcr: L.bcr, far: L.far, bcrSrc: L.bcrSrc, farSrc: L.farSrc }, rv: rv };
+    lim: { bcr: L.bcr, far: L.far, bcrSrc: L.bcrSrc, farSrc: L.farSrc, parkUnit: L.parkUnit, parkSrc: L.parkSrc }, rv: rv };
 }
 function hbpAuto(prj) {
   var R = HBP_RET; if (!R || R.done || R.id !== prj.id) return;
