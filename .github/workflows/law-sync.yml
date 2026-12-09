@@ -58,7 +58,12 @@ jobs:
             echo "바뀐 법규 없음"
           else
             git commit -m "법규 자동 갱신 $(TZ=Asia/Seoul date +%F)"
-            git push
+            # 받는 동안(10분 넘게) 코드가 새로 올라오면 push 가 거절됨 → 최신을 받아 위에 얹고 다시 (12/9)
+            for i in 1 2 3; do
+              git pull --rebase -X theirs origin main && git push && exit 0
+              sleep $((i * 10))
+            done
+            exit 1
           fi
       - name: 변경 알림 글 남기기
         if: hashFiles('scripts/issue.md') != ''
