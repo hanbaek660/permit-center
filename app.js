@@ -672,8 +672,10 @@ function lookupAddress(addr) {
   var swapped = /([가-힣]+)면(\s)/.test(addr) ? addr.replace(/([가-힣]+)면(\s)/, '$1읍$2') : /([가-힣]+)읍(\s)/.test(addr) ? addr.replace(/([가-힣]+)읍(\s)/, '$1면$2') : '';
   // (12/21) 넣은 주소의 시·군·구와 다른 곳은 버린다 — 예: 「인천 서구 가좌동 178」이 경기 고양시 가좌동으로 잡히던 문제
   var rIn = matchRegion(addr), sameRegion = function (it) {
-    if (!rIn || !it || !it.address) return true;
-    var full = /^\S+(?:시|도)\s/.test(it.address.parcel || '') ? it.address.parcel : (it.address.road || it.address.parcel || ''), r = matchRegion(full);
+    if (!it || !it.address) return true;
+    var full = /^\S+(?:시|도)\s/.test(it.address.parcel || '') ? it.address.parcel : (it.address.road || it.address.parcel || '');
+    if (!rIn) { var sIn = sidoOf(addr), sIt = sidoOf(full); return !sIn || !sIt || sIn === sIt; } // 시·군·구가 없어진 옛 주소(예: 인천 서구 → 서해구·검단구)는 시·도만 맞춤
+    var r = matchRegion(full);
     return !r || r === rIn || r.indexOf(rIn + ' ') === 0 || rIn.indexOf(r + ' ') === 0;
   };
   var item = function (j) { if (j && j.response && j.response.status === 'ERROR') throw new Error('VWorld: ' + (j.response.error ? j.response.error.text : '오류')); var its = j && j.response && j.response.result && j.response.result.items ? j.response.result.items : []; return its.filter(sameRegion)[0] || null; };
@@ -835,6 +837,12 @@ function autoHeight(p) {
   return null;
 }
 function fullAddr(a) { a = String(a || '').trim(); var m = /^(\S+)\s/.exec(a); return m && SIDO_FULL[m[1]] ? SIDO_FULL[m[1]] + a.slice(m[1].length) : a; }
+function sidoOf(addr) {
+  if (!D.regions) return '';
+  var a = nospace(fullAddr(addr)).replace(/^강원도/, '강원특별자치도').replace(/^전라북도/, '전북특별자치도').replace(/^(전라남도|광주광역시)/, '전남광주통합특별시'), R = D.regions.regions, best = '';
+  Object.keys(R).forEach(function (k) { var sd = nospace(R[k].sido || ''); if (sd && a.indexOf(sd) === 0 && sd.length > best.length) best = sd; });
+  return best;
+}
 function matchRegion(addr) {
   var a = nospace(fullAddr(addr)).replace(/^강원도/, '강원특별자치도').replace(/^전라북도/, '전북특별자치도').replace(/^(전라남도|광주광역시)/, '전남광주통합특별시');
   if (!D.regions) return '';
@@ -1007,7 +1015,8 @@ function lawReportHTML(prj) {
   var p = prj.p, app = applicability(p), nums = numericChecks(prj), R = regionOf(p), today = new Date();
   var ymd = today.getFullYear() + '-' + ('0' + (today.getMonth() + 1)).slice(-2) + '-' + ('0' + today.getDate()).slice(-2);
   var m2 = function (v) { return num(v) > 0 ? fmt(num(v), 2) + '㎡' : '-'; };
-  var site = num(p.siteArea), one = (p.parcels || []).reduce(function (s, x) { return s + (num(x.area) || 0); }, 0);
+  var site = num(p.siteArea), one = (p.parcels || []).reduce(function (s, x) { return s + (num(x.eum && x.eum.area) || num(x.area) || 0); }, 0);
+  if (p.siteAreaAuto || !num(p.hbSiteArea) || num(p.hbSiteArea) !== site) one = 0; // 여러 필지 합계 안내는 업무프로세스에서 받은 합계를 쓸 때만
   var info = [['대지위치', p.address || '-'], ['지목', p.landCat || '-'], ['지자체', R ? p.region : '-'], ['용도지역', p.zone || '-'],
     ['대지면적', m2(p.siteArea) + (one && site > one * 1.02 ? ' (여러 필지 합계 · 조회 필지 ' + fmt(one, 1) + '㎡)' : '')], ['건축면적', m2(p.bldgArea)],
     ['연면적', m2(p.gfa) + (num(p.gfaFar) && num(p.gfaFar) !== num(p.gfa) ? ' (용적률 산정용 ' + m2(p.gfaFar) + ')' : '')], ['층수', '지상 ' + (num(p.floorsAbove) || '-') + '층 / ' + (num(p.floorsBelow) ? '지하 ' + num(p.floorsBelow) + '층' : '지하 없음')],
