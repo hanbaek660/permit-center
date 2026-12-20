@@ -670,7 +670,13 @@ function lookupAddress(addr) {
   var search = function (cat, q) { return vw('/req/search', { service: 'search', request: 'search', version: '2.0', crs: 'EPSG:4326', size: 5, page: 1, query: q || addr, type: 'address', category: cat, errorformat: 'json' }); };
   /* 면이 읍으로 바뀐 곳(예: 음성 대소면→대소읍) — 옛 이름으로 넣어도 찾도록 면↔읍 바꿔 한 번 더 */
   var swapped = /([가-힣]+)면(\s)/.test(addr) ? addr.replace(/([가-힣]+)면(\s)/, '$1읍$2') : /([가-힣]+)읍(\s)/.test(addr) ? addr.replace(/([가-힣]+)읍(\s)/, '$1면$2') : '';
-  var item = function (j) { if (j && j.response && j.response.status === 'ERROR') throw new Error('VWorld: ' + (j.response.error ? j.response.error.text : '오류')); return j && j.response && j.response.result && j.response.result.items ? j.response.result.items[0] : null; };
+  // (12/21) 넣은 주소의 시·군·구와 다른 곳은 버린다 — 예: 「인천 서구 가좌동 178」이 경기 고양시 가좌동으로 잡히던 문제
+  var rIn = matchRegion(addr), sameRegion = function (it) {
+    if (!rIn || !it || !it.address) return true;
+    var full = /^\S+(?:시|도)\s/.test(it.address.parcel || '') ? it.address.parcel : (it.address.road || it.address.parcel || ''), r = matchRegion(full);
+    return !r || r === rIn || r.indexOf(rIn + ' ') === 0 || rIn.indexOf(r + ' ') === 0;
+  };
+  var item = function (j) { if (j && j.response && j.response.status === 'ERROR') throw new Error('VWorld: ' + (j.response.error ? j.response.error.text : '오류')); var its = j && j.response && j.response.result && j.response.result.items ? j.response.result.items : []; return its.filter(sameRegion)[0] || null; };
   return search('parcel').then(function (j) { var it = item(j); if (it) return it; return search('road').then(item); })
     .then(function (it) { if (it || !swapped) return it; return search('parcel', swapped).then(item).then(function (x) { if (x) out.renamed = swapped; return x; }); })
     .then(function (it) {
@@ -839,13 +845,21 @@ function matchRegion(addr) {
 }
 var EUM = ' <a href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음에서 용도지역 확인</a>';
 function hasVwKey() { return !!(lsGet(KEYSTORE) || (window.VPC_SETTINGS && VPC_SETTINGS.vworldKey)); }
+function clearLooked(p) {
+  ['pnu', 'landUses', 'parcels', 'zoneMix', 'eumMark3', 'eumPrice', 'landCat', 'districtPlan', 'greenbelt', 'industrialComplex', 'icName', 'landscapeDistrict', 'keyLandscapeArea', 'heightDistrict', 'hdKey', 'heritageZone', 'flightZone', 'hLimit', 'hLimitSrc', 'hLimitNote', 'aslLimit', 'aslSrc', 'growthPlan', 'mountain', 'locks', 'lockOrig']
+    .forEach(function (k) { if (k in DEFAULT_P) p[k] = JSON.parse(JSON.stringify(DEFAULT_P[k])); else p[k] = ''; });
+  if (p.siteAreaAuto) { p.siteArea = ''; p.siteAreaAuto = false; }
+}
 function runLookup(a, alt) {
   $('#addrMsg').textContent = '조회 중…';
   return lookupAddress(a).catch(function (e) { if (alt && !/키/.test(e.message)) return lookupAddress(alt); throw e; })
     .then(function (o) { cur().p.parcels = [slimParcel(o)]; var notes = applyLookup(o); $('#addrMsg').innerHTML = esc('반영: ' + notes.join(' · ')) + (/미검출/.test(notes.join()) ? EUM : ''); })
     .catch(function (err) {
       var p = cur().p, r = matchRegion(a), extra = '';
-      if (r) { p.address = fullAddr(a); p.region = r; save(); ensureDetail(p); renderAll(); extra = ' (지자체 ' + r + '는 주소로 반영함)'; }
+      // (12/21) 다른 주소로 조회했다가 실패하면 앞 주소에서 받은 땅 정보(대지면적·지역지구·지목 등)를 지운다 — 남으면 새 주소의 것처럼 판정·검토서에 나옴
+      if (p.pnu && nospace(fullAddr(a)) !== nospace(p.address)) { clearLooked(p); extra = ' · 앞 주소에서 받은 대지면적·지역지구는 지웠습니다'; save(); }
+      if (r) { p.address = fullAddr(a); p.region = r; save(); ensureDetail(p); extra = ' (지자체 ' + r + '는 주소로 반영함)' + extra; }
+      renderAll();
       $('#addrMsg').innerHTML = esc(err.message + extra + ' — 용도지역은 아래에서 직접 선택하세요.') + EUM;
     });
 }
