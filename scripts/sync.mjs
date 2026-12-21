@@ -18,7 +18,7 @@ async function req(url, kind) {
   let last;
   for (let i = 0; i < 5; i++) {
     try {
-      const r = await fetch(url, { headers: { 'User-Agent': 'permit-center-sync/1.0' } });
+      const r = await fetch(url, { headers: { 'User-Agent': 'permit-center-sync/1.0' }, signal: AbortSignal.timeout(60000) }); // (12/21) 응답이 멈춰도 1분이면 다시 시도
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return kind === 'json' ? JSON.parse(await r.text()) : new Uint8Array(await r.arrayBuffer());
     } catch (e) { last = e; await sleep(1500 * (i + 1)); }
@@ -40,6 +40,11 @@ const prevMeta = readJSON('meta.json', { laws: {}, changes: [] });
 // 1) 국가 법령
 console.log('== 국가 법령');
 const N = await C.buildNational(env);
+// (12/21) 받다 실패한 법령은 지난번 값을 이어받는다 — 날짜가 비면 다음 날 개정 감지가 빠지고, 근거 원문·주차 기준이 그날 비어 버림
+const prevNat = readJSON('national.json', { laws: {}, evidence: {}, parkNat: {} });
+for (const [name, v] of Object.entries(N.laws)) if ((v.error || v.missing) && prevMeta.laws?.[name]?.date) { console.log('법령 받기 실패 → 지난 값 유지:', name, v.error || 'missing'); N.laws[name] = prevMeta.laws[name]; }
+for (const [id, e] of Object.entries(prevNat.evidence || {})) if (!N.evidence[id] || !N.evidence[id].text) N.evidence[id] = e;
+if (!Object.keys(N.parkNat || {}).length && Object.keys(prevNat.parkNat || {}).length) N.parkNat = prevNat.parkNat;
 const changes = [...(prevMeta.changes || [])];
 for (const [name, v] of Object.entries(N.laws)) {
   const old = prevMeta.laws?.[name];
@@ -52,6 +57,16 @@ writeJSON('national.json', { updated: today, laws: N.laws, evidence: N.evidence,
 console.log('== 지자체 조례');
 const regions = await C.buildLocal(env);
 const prevIdx = readJSON('regions.json', { regions: {} });
+// (12/21) 지자체 하나를 받다 오류가 나거나, 지난번에 읽었던 건폐율·용적률·주차표가 이번에 비면 지난번 자료를 그대로 쓴다 (먼저 다 읽어 둠 — 번호가 바뀌어 덮이기 전에)
+const prevR = {};
+for (const [org, o] of Object.entries(prevIdx.regions || {})) { const r = readJSON('r/' + o.id + '.json', null); if (r) prevR[org] = r; }
+let kept = 0;
+for (const [org, R] of Object.entries(regions)) {
+  const P = prevR[org]; if (!P) continue;
+  const lostPlan = P.plan && Object.keys(P.plan.bcr || {}).length && !(R.plan && Object.keys(R.plan.bcr || {}).length);
+  const lostPark = P.park && Object.keys(P.park.units || {}).length && !(R.park && Object.keys(R.park.units || {}).length);
+  if (R.error || lostPlan || lostPark) { console.log('지난 자료 유지:', org, R.error || (lostPlan ? '건폐율·용적률 빔' : '주차표 빔')); regions[org] = Object.assign({}, P, { kept: today }); kept++; }
+}
 const index = {};
 let i = 0;
 for (const [org, R] of Object.entries(regions)) {
@@ -70,7 +85,7 @@ for (const [org, R] of Object.entries(regions)) {
 writeJSON('regions.json', { updated: today, count: Object.keys(index).length, regions: index });
 
 const stat = k => Object.values(index).filter(x => x.has[k]).length;
-const meta = { updated: today, laws: N.laws, changes: changes.slice(0, 200), failedChecks, coverage: { regions: Object.keys(index).length, plan: stat('plan'), landscapeRule: stat('bld'), scapeOrdin: stat('scape'), parking: stat('park') } };
+const meta = { updated: today, laws: N.laws, changes: changes.slice(0, 200), failedChecks, kept, coverage: { regions: Object.keys(index).length, plan: stat('plan'), landscapeRule: stat('bld'), scapeOrdin: stat('scape'), parking: stat('park') } };
 writeJSON('meta.json', meta);
 console.log('coverage', meta.coverage);
 

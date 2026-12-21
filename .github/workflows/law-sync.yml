@@ -47,6 +47,9 @@ jobs:
           n=$(node -e "console.log(require('./data/regions.json').count||0)")
           echo "지자체 $n 곳"
           if [ "$n" -lt 200 ]; then echo "::error::받은 지자체 수가 너무 적어($n) 올리지 않습니다"; exit 1; fi
+          # (12/21) 건폐율·용적률·주차표를 읽은 곳이 지난번보다 10곳 넘게 줄면 올리지 않음 (빈 값으로 법정 상한이 쓰이는 것 방지)
+          git show HEAD:data/meta.json > /tmp/old-meta.json 2>/dev/null || echo '{}' > /tmp/old-meta.json
+          node -e "const o=(require('/tmp/old-meta.json').coverage)||{},c=require('./data/meta.json').coverage||{};console.log('지난번',JSON.stringify(o),'이번',JSON.stringify(c));for(const k of ['plan','parking']){if(o[k]&&(c[k]||0)<o[k]-10){console.log('::error::'+k+' 읽은 곳이 '+o[k]+' → '+c[k]+' 로 줄어 올리지 않습니다');process.exit(1)}}"
       - name: 파일로 열기용 사본(.js) 만들기
         run: python3 scripts/make-file-data.py
       - name: 바뀐 내용 올리기
@@ -61,6 +64,7 @@ jobs:
             # 받는 동안(10분 넘게) 코드가 새로 올라오면 push 가 거절됨 → 최신을 받아 위에 얹고 다시 (12/9)
             for i in 1 2 3; do
               git pull --rebase -X theirs origin main && git push && exit 0
+              git rebase --abort 2>/dev/null || true
               sleep $((i * 10))
             done
             exit 1

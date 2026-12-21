@@ -53,7 +53,7 @@ export async function watchLaws(env, readJSON, writeJSON, today) {
         const a = jo.find((x) => (x.조문번호 + (x.조문가지번호 ? '의' + x.조문가지번호 : '')) === W.art);
         text = a ? flat(a) : '';
       }
-      if (!text) { errors.push(W.id + ': 본문 없음 (' + W.law + ' ' + (W.art || W.bylaw) + ')'); continue; }
+      if (!text) { errors.push(W.id + ': 본문 없음 (' + W.law + ' ' + (W.art || W.bylaw) + ')'); if (prev.items?.[W.id]) items[W.id] = prev.items[W.id]; continue; } // (12/21) 지난번 것을 이어받아 다음 비교가 빠지지 않게
       const h = hash(text), old = prev.items?.[W.id];
       items[W.id] = { law: W.law, art: W.art || W.bylaw, keys: W.keys || [], date: D.date, hash: h, text: text.slice(0, W.bylaw ? 16000 : 6000), seen: today }; // 별표는 길어서 넉넉히 (교통영향평가 공장 항목 등 뒷부분까지)
       if (old && old.hash && old.hash !== h) {
