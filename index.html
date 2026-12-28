@@ -168,6 +168,11 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
   </div></fieldset>
   <fieldset><legend>입지·조건 (주소 조회 시 자동)</legend><div class="grid">
     <label>냉·난방 설비<select data-f="hvac"><option>있음</option><option>없음</option></select><small>사무실 일부만 있어도 "있음"</small></label>
+    <label id="hvacAreaWrap">냉·난방하는 면적 (㎡)<input data-f="hvacArea" inputmode="decimal"><small>500㎡ 미만이면 에너지절약계획서 제출 안 함. 증축이면 증축 부분만</small></label>
+    <label id="logisWrap">물류시설 창고<select data-f="logis"><option value="">선택</option><option>예</option><option>아니오</option></select><small>물류시설이면 조경 기준 완화</small></label>
+    <label id="mainStructWrap">주요구조부 해체<select data-f="mainStruct"><option value="">선택</option><option>예</option><option>아니오</option></select><small>해체 없는 대수선은 건축신고</small></label>
+    <label id="dpTypeWrap">산업·유통형 지구단위계획<select data-f="dpType"><option value="">선택</option><option>예</option><option>아니오</option></select></label>
+    <label>지하층·무창층 150㎡ 이상<select data-f="fireFloor"><option value="">선택</option><option>예</option><option>아니오</option></select><small>소방 동의 대상 여부</small></label>
     <label>산지 포함<select data-f="mountain"><option>없음</option><option>공익용산지</option><option>그 외 산지</option></select></label>
     <label>교통 구분<select data-f="trafficZone"><option value="">자동(시·구 정비지역 / 군 교통권역)</option><option>도시교통정비지역</option><option>교통권역</option></select></label>
     <label class="ck"><input type="checkbox" data-f="landscapeDistrict">경관지구</label>
@@ -206,7 +211,8 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
     <label class="ck"><input type="checkbox" data-f="stSilo">건축조례 지정 제조·저장시설(사일로 등)·유희시설</label>
   </div></fieldset>
   <fieldset><legend>계획 수치</legend><div class="grid">
-    <label>계획 주차대수<input data-f="parkingPlan" inputmode="numeric"></label>
+    <label id="parkBaseWrap">기존 법정 주차대수<input data-f="parkBase" inputmode="numeric"><small>증축 전 건물에 법으로 필요한 대수</small></label>
+    <label>계획 주차대수<input data-f="parkingPlan" inputmode="numeric"><small>증축이면 기존 포함 전체</small></label>
     <label>계획 장애인 주차대수<input data-f="disabledParkingPlan" inputmode="numeric"></label>
     <label>계획 조경면적 (㎡)<input data-f="landscapePlan" inputmode="decimal"></label>
     <label>EPI 평점 합계<input data-f="epi" inputmode="decimal"><small>비우면 올린 파일에서 인식</small></label>

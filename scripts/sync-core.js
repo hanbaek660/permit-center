@@ -312,10 +312,10 @@
   }
 
   /* ---------- 검색 ---------- */
-  async function searchOrdin(env, query) {
+  async function searchOrdin(env, query, more = {}) {
     const out = []; let page = 1, total = 1;
     while (out.length < total && page < 40) {
-      const j = await env.getJSON('/DRF/lawSearch.do', { target: 'ordin', type: 'JSON', display: 100, page, query });
+      const j = await env.getJSON('/DRF/lawSearch.do', { target: 'ordin', type: 'JSON', display: 100, page, query, ...more });
       const s = j.OrdinSearch || {}; total = +s.totalCnt || 0;
       const l = [].concat(s.law || []); if (!l.length) break; out.push(...l); page++;
     }
@@ -348,6 +348,28 @@
       for (const org of Object.keys(alts[k])) alts[k][org].sort((x, y) => y.sc - x.sc);
       lists[k] = map; env.log('[' + k + '] ' + Object.keys(map).length + '건');
     }
+    // (12/28) 아직 시행 전인 판이 목록에 먼저 나오는 곳(천안·아산 등) — 오늘 시행 중인 판으로 바꾸고, 앞으로 시행될 판은 next 로 알린다
+    const today = env.today || new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
+    const newest = (a, b) => String(b.date).localeCompare(String(a.date)) || String(b.pub || '').localeCompare(String(a.pub || ''));
+    for (const k of Object.keys(KINDS)) for (const org of Object.keys(alts[k])) {
+      if (!SIDO.includes(org.split(' ')[0]) || (opts.only && !opts.only.some(o => o === org || o.split(' ')[0] === org))) continue;
+      const done = {}, out = [];
+      for (const c of alts[k][org]) {
+        if (done[c.name]) continue; done[c.name] = 1;
+        const same = alts[k][org].filter(x => x.name === c.name), future = same.filter(x => String(x.date) > today).sort(newest).pop();
+        let use = same.filter(x => String(x.date) <= today).sort(newest)[0];
+        if (!use && out.length < 3) {
+          try {
+            const his = (await searchOrdin(env, c.name, { nw: 2 })).filter(it => norm(it.지자체기관명) === org && it.자치법규종류 === '조례' && norm(it.자치법규명).replace(/\s*\[[^\]]*\]\s*$/, '') === c.name && String(it.시행일자) <= today && !/폐지/.test(it.제개정구분명 || ''))
+              .map(it => ({ name: c.name, mst: it.자치법규일련번호, date: it.시행일자, pub: it.공포일자, sc: c.sc })).sort(newest);
+            use = his[0]; env.log('시행 전 조례', org, c.name, c.date, '→', use ? '시행 중인 판 ' + use.date : '시행 중인 판을 찾지 못해 그대로 씀');
+          } catch (e) { env.log('시행 중인 판 찾기 실패', org, c.name, e.message); }
+        }
+        const r = use ? { ...use } : c; if (future) r.next = { name: c.name, date: String(future.date) };
+        out.push(r);
+      }
+      alts[k][org] = out; if (out.length) lists[k][org] = out[0];
+    }
     const orgs = new Set([...Object.keys(lists.bld), ...Object.keys(lists.plan), ...Object.keys(lists.park), ...Object.keys(lists.scape)]);
     const regions = {};
     for (const org of orgs) {
@@ -367,6 +389,7 @@
     let i = 0;
     for (const org of names) {
       const R = regions[org]; i++;
+      if (opts.deadline && Date.now() > opts.deadline) { R.error = '시간 초과'; continue; } // (12/28) 법령 사이트가 느린 날은 받은 곳까지만 — 나머지는 지난 자료
       try {
         // 도시계획 (자치구는 광역시 조례)
         const ps = R.metroGu ? (parentsOf(R).map(x => lists.plan[x]).filter(Boolean)[0] || lists.plan[org]) : srcList('plan', org, R)[0];

@@ -14,9 +14,11 @@ const C = globalThis.SyncCore;
 const BASE = 'https://www.law.go.kr';
 const OC = process.env.LAW_OC || 'test';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+let stopAt = 0; // (12/28) 조례를 받는 마감 시각 — 넘으면 더 기다리지 않고 지난 자료를 쓴다
 async function req(url, kind) {
   let last;
   for (let i = 0; i < 5; i++) {
+    if (stopAt && Date.now() > stopAt) throw last || new Error('시간 초과');
     try {
       const r = await fetch(url, { headers: { 'User-Agent': 'permit-center-sync/1.0' }, signal: AbortSignal.timeout(60000) }); // (12/21) 응답이 멈춰도 1분이면 다시 시도
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -34,6 +36,7 @@ const env = {
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(DATA, f), 'utf8')); } catch { return d; } };
 const writeJSON = (f, o) => { fs.mkdirSync(path.dirname(path.join(DATA, f)), { recursive: true }); fs.writeFileSync(path.join(DATA, f), JSON.stringify(o)); };
 
+const startAt = Date.now();
 const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 const prevMeta = readJSON('meta.json', { laws: {}, changes: [] });
 
@@ -55,7 +58,9 @@ writeJSON('national.json', { updated: today, laws: N.laws, evidence: N.evidence,
 
 // 2) 지자체 조례
 console.log('== 지자체 조례');
-const regions = await C.buildLocal(env);
+stopAt = startAt + 40 * 60e3; // 작업 제한이 60분이라 40분에 멈추고 뒤처리
+const regions = await C.buildLocal(env, { deadline: stopAt });
+stopAt = Date.now() + 8 * 60e3; // 뒤의 조문 감시 몫
 const prevIdx = readJSON('regions.json', { regions: {} });
 // (12/21) 지자체 하나를 받다 오류가 나거나, 지난번에 읽었던 건폐율·용적률·주차표가 이번에 비면 지난번 자료를 그대로 쓴다 (먼저 다 읽어 둠 — 번호가 바뀌어 덮이기 전에)
 const prevR = {};
@@ -78,6 +83,7 @@ for (const [org, R] of Object.entries(regions)) {
     id, sido: R.sido, sgg: R.sgg, parent: R.parent, metroGu: !!R.metroGu, srcDates,
     bcr: R.plan?.bcr || {}, far: R.plan?.far || {},
     scapeTiers: R.bld?.scapeTiers || [], park: R.park?.units || {}, parkZone: R.park?.byZone || undefined, disabledPct: R.park?.disabledPct ?? null,
+    next: (n => n.length ? n : undefined)(['plan', 'bld', 'scape', 'park'].map(k => R[k]?.src?.next).filter(Boolean).filter((x, i, a) => a.findIndex(y => y.name === x.name) === i)),
     has: { plan: !!R.plan, bld: !!R.bld?.scapeText, scape: !!R.scape?.bldText, park: !!(R.park && Object.keys(R.park.units || {}).length) }
   };
   writeJSON('r/' + id + '.json', R);

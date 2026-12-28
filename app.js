@@ -60,7 +60,8 @@ var DEFAULT_P = {
   siteArea: '', bldgArea: '', gfa: '', gfaFar: '', addArea: '', floorsAbove: '', floorsBelow: '0', height: '', eaves: '', span: '', cantilever: false, flatSlab: false,
   excavation: '0', hvac: '있음', emp50: '', landCat: '', cutFill: '', growthPlan: false, devCmteEx: '', stWall: '', stChimney: '', stTower: '', stTank: '', stPv: '', stMast: '', stShelter: '', stPark: false, stSilo: false, siteAreaAuto: false, locks: {}, lockOrig: {}, aslLimit: '', aslSrc: '', groundEl: '', parcels: [], zoneMix: [], hLimitNote: '', eumPrice: '', eumMark3: '', heightDistrict: false, heritageZone: false, flightZone: false, hLimit: '', hLimitSrc: '', northDist: '', rooms: '', households: '', industrialComplex: false, icName: '', landscapeDistrict: false, keyLandscapeArea: false,
   districtPlan: false, greenbelt: false, separateAdd: false, mountain: '없음', parkingFloor: false, combustible750: false, trafficZone: '',
-  parkingPlan: '', disabledParkingPlan: '', landscapePlan: '', bcrLimit: '', farLimit: '', epi: '', bf: {}, scapeAns: {}
+  parkingPlan: '', disabledParkingPlan: '', landscapePlan: '', bcrLimit: '', farLimit: '', epi: '', bf: {}, scapeAns: {},
+  hvacArea: '', logis: '', fireFloor: '', mainStruct: '', dpType: '', parkBase: '' // (12/28) 냉난방 면적·물류시설·무창층·주요구조부 해체·지구단위 유형·기존 법정 주차대수
 };
 var state = loadState();
 function newProject(name) { var p = JSON.parse(JSON.stringify(DEFAULT_P)); p.name = name || '새 프로젝트'; return { id: uid(), p: p, files: [], manual: {}, created: new Date().toISOString() }; }
@@ -189,6 +190,7 @@ function scapeEval(p, ctx) {
   if (!det) { out.why.push('조례 원문 불러오는 중…'); return out; }
   if (!det.scape || !det.scape.bldText) { if (out.lvl === 'no') out.why.push('해당 지자체 경관조례에 건축물 심의대상 조항이 없음 → 경관지구·중점경관관리구역·공공건축물(법정)만 대상'); if (p.owner !== '민간' && out.lvl === 'no') out.why.push('공공건축물도 "조례로 정하는 건축물"만 대상 (경관법 제28조제1항제3호) → 조례 조항 미확인으로 비대상 처리, 관리자 화면에서 조례 확인 권장'); return out; }
   var cl = splitClauses(det.scape.bldText);
+  var lvl0 = out.lvl, byClause = false;
   cl.forEach(function (c) {
     if (/제외|생략|아니할 수|하지 않을 수|적용하지/.test(c.intro + (c.intro ? '' : c.text.slice(0, 60)))) return;
     var alts = scapeAlts(c.text), r;
@@ -196,15 +198,28 @@ function scapeEval(p, ctx) {
       r = rs.filter(function (x) { return !x.fail.length && !x.ask && x.met.length; })[0] || rs.filter(function (x) { return !x.fail.length && x.ask; })[0] || rs[0]; }
     else r = evalScapeClause(c, p, ctx);
     c.res = r; out.clauses.push(c);
+    if (!r.fail.length && (r.ask || r.met.length)) byClause = true;
     var short = (c.text.length > 90 ? c.text.slice(0, 90) + '…' : c.text);
     if (!r.fail.length && !r.ask && r.met.length) { out.lvl = 'req'; out.why.push('해당: ' + short + ' (' + r.met.join(', ') + ')'); }
     else if (!r.fail.length && r.ask) { if (out.lvl !== 'req') out.lvl = 'ask'; out.asks.push({ scapeKey: c.key, label: '대지가 "' + r.ask + '"에 해당합니까? — ' + det.scape.src.name + ' ' + (det.scape.bldArt || '') }); }
   });
+  // (12/28) 조례에 증축 조건(기존의 몇 % 이상 등)이 있으면 곳마다 달라 자동으로 정하지 않고 확인을 받는다
+  if (p.work === '증축' && /증축/.test(det.scape.bldText) && byClause) {
+    var ai = det.scape.bldText.search(/증축/), aq = det.scape.bldText.slice(Math.max(0, ai - 70), ai + 110).replace(/\s+/g, ' ').trim(), aa = p.scapeAns.addCond;
+    if (aa === 'n') { out.lvl = lvl0; out.asks = []; out.why = out.why.filter(function (w) { return !/^해당: /.test(w); }); if (lvl0 === 'no') { out.why.push('조례의 증축 조건에 들지 않음(입력값) → 비대상'); return out; } }
+    else if (aa !== 'y') { if (lvl0 !== 'req') out.lvl = 'ask'; out.why.push('조례에 증축 조건이 있어 확인 필요: "…' + aq + '…"'); out.asks.push({ scapeKey: 'addCond', label: '이번 증축이 조례의 증축 조건에 해당합니까? — ' + det.scape.src.name + ' "…' + aq + '…"' }); }
+  }
   if (out.lvl === 'no') out.why.push(det.scape.src.name + ' "' + (det.scape.bldArt || '') + '" 각 호에 해당 없음');
   return out;
 }
 
 /* ---------- 대상 판정 ---------- */
+// (12/28) 창고 조경은 물류시설 여부에 따라 달라진다 — 다른 이유로 이미 조경이 빠지는 땅이면 묻지 않음
+function logisZone(p) { return p.use === '창고시설' && !/주거|상업|녹지/.test(p.zone) && !(NON_URBAN.indexOf(p.zone) >= 0 && !p.districtPlan); }
+function logisAsk(p) { return logisZone(p) && !p.logis && num(p.siteArea) >= 200; }
+// 산업단지·읍면의 공장은 교통영향평가를 하지 않는다 — 주소에서 읍·면을 찾는다
+function inEupMyeon(p) { return /(?:^|\s)[가-힣]+\d*[읍면](?=\s|$)/.test(String(p.address || '')); }
+function capitalArea(p) { return /^(서울|인천|경기)/.test(String(p.region || p.address || '').trim()); }
 function areaBasis(p) { return (p.work === '증축' || p.work === '용도변경') && num(p.addArea) > 0 ? num(p.addArea) : num(p.gfa); }
 function applicability(p) {
   var r = {}, gfa = num(p.gfa), A = areaBasis(p), fl = num(p.floorsAbove), fb = num(p.floorsBelow), site = num(p.siteArea), ex = num(p.excavation), pub = p.owner !== '민간';
@@ -214,43 +229,51 @@ function applicability(p) {
   var R = regionOf(p), why;
 
   /* 건축허가·신고 */
-  why = []; var kind = '허가';
+  why = []; var kind = '허가', pAsk = [];
   if (['증축', '개축', '재축'].indexOf(p.work) >= 0 && num(p.addArea) > 0 && num(p.addArea) <= 85 && (fl < 3 || num(p.addArea) <= gfa / 10)) { kind = '신고'; why.push('바닥면적 85㎡ 이내 증축·개축·재축 → 신고 (건축법 제14조제1항제1호)'); }
   else if (newish && NON_URBAN.indexOf(p.zone) >= 0 && gfa > 0 && gfa < 200 && fl < 3 && !p.districtPlan) { kind = '신고'; why.push('관리·농림·자연환경보전지역 연면적 200㎡ 미만·3층 미만 → 신고 (제14조제1항제2호)'); }
   else if (newish && gfa > 0 && gfa <= 100) { kind = '신고'; why.push('연면적 합계 100㎡ 이하 건축물 → 신고 (건축법 제14조제1항제5호, 시행령 제11조제3항제1호)'); }
   else if (p.work === '대수선' && gfa < 200 && fl < 3) { kind = '신고'; why.push('연면적 200㎡ 미만·3층 미만 대수선 → 신고'); }
-  else if (newish && p.use === '공장' && (/공업/.test(p.zone) || p.industrialComplex || p.districtPlan) && fl <= 2 && gfa > 0 && gfa <= 500) { kind = '신고'; why.push('공업지역·산업단지·산업형 지구단위계획구역 2층 이하·연면적 500㎡ 이하 공장 → 신고 (시행령 제11조)'); }
+  else if (p.work === '대수선' && p.mainStruct === '아니오') { kind = '신고'; why.push('주요구조부 해체가 없는 대수선 → 면적과 관계없이 신고 (건축법 제14조제1항제4호, 시행령 제11조제2항)'); }
+  else if (newish && p.use === '공장' && (/공업/.test(p.zone) || p.industrialComplex || (p.districtPlan && p.dpType === '예')) && fl <= 2 && gfa > 0 && gfa <= 500) { kind = '신고'; why.push('공업지역·산업단지·산업유통형 지구단위계획구역 2층 이하·연면적 500㎡ 이하 공장 → 신고 (시행령 제11조)'); }
   else if (p.work === '용도변경') { kind = '용도변경'; why.push('상위 시설군으로 변경 → 허가, 하위 시설군 → 신고, 같은 시설군 → 건축물대장 기재변경 (건축법 제19조)'); }
   else why.push('신고 요건(85㎡ 증축, 연면적 100㎡ 이하, 비도시 200㎡ 미만, 산업단지 500㎡ 이하 공장 등)에 해당하지 않음 → 건축허가');
+  if (kind === '허가' && p.work === '대수선' && !p.mainStruct) { why.push('주요구조부를 해체하지 않는 대수선이면 신고 — 질문에 답하면 확정'); pAsk.push({ field: 'mainStruct', label: '대수선에서 주요구조부(내력벽·기둥·바닥·보·지붕틀·주계단)를 해체합니까? (해체 없이 수선만 하면 건축신고)', options: ['', '예', '아니오'] }); }
+  if (kind === '허가' && newish && p.use === '공장' && p.districtPlan && !p.dpType && !/공업/.test(p.zone) && !p.industrialComplex && fl <= 2 && gfa > 0 && gfa <= 500) pAsk.push({ field: 'dpType', label: '지구단위계획구역이 산업·유통형입니까? (산업·유통형이면 2층 이하·500㎡ 이하 공장은 건축신고, 그 밖의 유형은 건축허가)', options: ['', '예', '아니오'] });
+  if (logisAsk(p)) pAsk.push({ field: 'logis', label: '이 창고가 물류시설(화물의 운송·보관·하역 등에 쓰는 시설)입니까? — 물류시설이면 조경 기준이 공장처럼 완화됩니다 (건축법 시행령 제27조)', options: ['', '예', '아니오'] });
   if (fl >= 21 || gfa >= 100000) why.push('21층 이상 또는 연면적 10만㎡ 이상 → 특별시장·광역시장 허가 / 도는 도지사 사전승인');
-  r.permit = { lvl: 'req', label: kind, why: why };
+  r.permit = { lvl: 'req', label: kind, why: why, asks: pAsk };
 
   /* 에너지 */
   why = []; var lvl = 'no';
   var exemptUse = ['공장', '창고시설', '위험물저장및처리시설', '자동차관련시설', '방송통신시설'].indexOf(p.use) >= 0;
+  var hvA = p.hvacArea === '' || p.hvacArea == null ? null : num(p.hvacArea);
   if (p.use === '단독주택') why.push('단독주택 → 제출 제외 (시행령 제10조제1항제1호)');
   else if (p.work === '대수선') why.push('대수선 → 제출 대상 아님 (녹색건축법 제14조제1항)');
   else if (exemptUse && p.hvac === '없음') why.push(p.use + '로서 냉방·난방 설비를 모두 설치하지 않음 → 제출 제외 (시행령 제10조제1항제3호)');
+  else if (A >= 500 && exemptUse && hvA !== null && hvA < 500) why.push('냉방·난방하는 면적 ' + fmt(hvA) + '㎡ < 500㎡ → 제출하지 않음 (에너지절약설계기준 제3조제3항)');
+  else if (A >= 500 && exemptUse && hvA === null) { lvl = 'ask'; why.push('적용 연면적 ' + fmt(A) + '㎡ ≥ 500㎡이지만, ' + p.use + '은(는) 냉방·난방하는 면적이 500㎡ 미만이면 제출하지 않음 (에너지절약설계기준 제3조제3항)'); }
   else if (A >= 500) {
     lvl = 'req'; why.push('적용 연면적 ' + fmt(A) + '㎡ ≥ 500㎡ → 제출 (시행령 제10조제1항)');
-    if (exemptUse) why.push('냉방 또는 난방 설비가 하나라도 있으면 면제 안 됨');
+    if (exemptUse) why.push('냉방·난방하는 면적 ' + fmt(hvA) + '㎡ ≥ 500㎡ → 면제 안 됨');
     why.push('EPI ' + (pub && newish && (p.work !== '증축' || p.separateAdd) ? '74점 이상 (공공기관 신축·별동 증축)' : '65점 이상') + ' — 에너지절약설계기준 제15조');
     if (A >= 1000 && ['신축', '재축', '개축'].indexOf(p.work) >= 0) why.push('연면적 1천㎡ 이상: EPI 건축 7번 0.6점↑, 기계 1·2번 0.8점↑, 전기 1번 0.8점↑(또는 거실 전면 LED), 신재생 4점↑ — 설계기준 제15조제3항');
     if (['업무시설', '교육연구시설'].indexOf(p.use) >= 0 && gfa >= 3000) why.push(p.use + ' 3천㎡ 이상 → 건축물 에너지소요량 평가서 (150kWh/㎡·년 미만, 공공 130) — 설계기준 제21조');
   } else if (A > 0) why.push('적용 연면적 ' + fmt(A) + '㎡ < 500㎡ → 제출 대상 아님');
   else { lvl = 'ask'; }
-  r.energy = { lvl: lvl, why: why, asks: lvl === 'ask' ? [{ field: 'gfa', label: '연면적을 입력하세요' }] : [] };
+  r.energy = { lvl: lvl, why: why, asks: lvl === 'ask' ? [A >= 500 ? { field: 'hvacArea', label: '냉방 또는 난방을 하는 면적(㎡)을 입력하세요 — 사무실·휴게실 등만 하면 그 면적만, 증축이면 증축 부분만 (500㎡ 미만이면 에너지절약계획서 제출 안 함)' } : { field: 'gfa', label: '연면적을 입력하세요' }] : [] };
 
   /* ZEB */
   why = []; lvl = 'no';
   var zebWork = ['신축', '재축', '개축'].indexOf(p.work) >= 0 || (p.work === '증축' && p.separateAdd);
-  if (pub && zebWork && r.energy.lvl === 'req' && p.use !== '단독주택') {
+  if (pub && zebWork && r.energy.lvl === 'ask' && A >= 500) { lvl = 'ask'; why.push('에너지절약계획서 대상이면 ZEB 인증도 의무 → 냉방·난방하는 면적을 넣으면 확정'); }
+  else if (pub && zebWork && r.energy.lvl === 'req' && p.use !== '단독주택') {
     if (p.use === '공동주택') { if (num(p.households) >= 30) { lvl = 'req'; why.push('공공 공동주택 30세대 이상 → ZEB 인증 의무 (시행령 별표1)'); } else why.push('공공 공동주택 30세대 미만 → 비대상'); }
     else if ((p.work === '증축' ? A : gfa) >= 1000) { lvl = 'req'; why.push('공공(국가·지자체·공공기관·교육감·공공주택사업자) 연면적 1천㎡ 이상 → ZEB 4등급 이상 (시행령 제12조제4항제1호)'); }
     else if ((p.work === '증축' ? A : gfa) >= 500) { lvl = 'req'; why.push('공공 연면적 500㎡ 이상 → ZEB 5등급 이상 (시행령 제12조제4항제2호)'); }
     else why.push('공공이지만 연면적 500㎡ 미만 → 비대상');
   } else why.push(pub ? '신축·재축·전부개축·별동증축이 아니거나 에너지절약계획서 대상 아님 → 비대상' : '인증 의무는 공공(국가·지자체·공공기관·교육감·공공주택사업자)만 해당 (시행령 별표1) → 민간 비대상');
-  r.zeb = { lvl: lvl, why: why };
+  r.zeb = { lvl: lvl, why: why, asks: lvl === 'ask' ? r.energy.asks : [] };
 
   /* 장애인 편의시설 */
   why = []; lvl = 'no'; var asks = [];
@@ -265,7 +288,7 @@ function applicability(p) {
     else { lvl = 'ask'; asks.push({ field: 'households', label: '세대수를 입력하세요 (연립·다세대는 10세대 이상만 대상)' }); }
   } else if (U === '제1종근린생활시설' || U === '제2종근린생활시설') {
     var sub = NB_SUB[p.nbSub];
-    if (!p.nbSub) { lvl = 'ask'; asks.push({ field: 'nbSub', label: '근린생활시설 세부용도를 선택하세요 (별표1 기준이 세부용도별로 다름)', options: Object.keys(NB_SUB) }); }
+    if (!sub || !p.nbSub) { lvl = 'ask'; asks.push({ field: 'nbSub', label: '근린생활시설 세부용도를 선택하세요 (별표1 기준이 세부용도별로 다름)', options: Object.keys(NB_SUB) }); }
     else if (sub[0] < 0) why.push(p.nbSub + ' → 별표1 대상 아님');
     else { var okA = gfa >= sub[0] && (sub[1] == null || gfa < sub[1]); if (okA) { lvl = 'req'; why.push(p.nbSub + ' ' + sub[2] + ' → 대상'); } else why.push(p.nbSub + ' 기준(' + sub[2] + ') 밖 → 대상 아님'); }
   } else if (U === '숙박시설') {
@@ -318,17 +341,23 @@ function applicability(p) {
   if (gfa >= lim) { lvl = 'req'; why.push('연면적 ' + fmt(gfa) + '㎡ ≥ ' + lim + '㎡ → 동의 대상 (시행령 제7조제1항제1호)'); }
   if (fl >= 6) { lvl = 'req'; why.push('6층 이상 → 동의 대상 (제4호)'); }
   if (p.parkingFloor) { lvl = 'req'; why.push('차고·주차 용도 층 또는 기계식 주차시설 → 동의 대상 (제3호)'); }
-  if (fb > 0 && lvl === 'no') { lvl = 'ask'; }
+  var ffMin = p.use === '문화및집회시설' ? 100 : 150, ffQ = false;
+  if (lvl === 'no' && (gfa >= ffMin || (!gfa && fb > 0))) {
+    if (p.fireFloor === '예') { lvl = 'req'; why.push('지하층·무창층이 있고 바닥면적 ' + ffMin + '㎡ 이상인 층이 있음 → 동의 대상 (제2호)'); }
+    else if (p.fireFloor !== '아니오') ffQ = true;
+  }
   if (['공장', '창고시설'].indexOf(p.use) >= 0 && p.combustible750) { lvl = 'req'; why.push('특수가연물 기준수량 750배 이상 저장·취급 → 동의 대상 (제9호)'); }
   if (['공동주택', '숙박시설', '위험물저장및처리시설'].indexOf(p.use) >= 0) { lvl = 'req'; why.push(p.use + ' → 면적 무관 동의 대상 (제6호)'); }
+  if (lvl === 'no' && ffQ) lvl = 'ask';
   if (lvl === 'no') why.push('면적·층수·용도 기준 미만 → 동의 대상 아님');
-  r.fire = { lvl: lvl, why: why, asks: lvl === 'ask' ? [{ field: 'parkingFloor', label: '지하층(또는 무창층) 바닥면적 150㎡ 이상인 층이 있으면 동의 대상입니다. 주차층/지하층 규모를 확인해 체크하세요', check: true }] : [] };
+  r.fire = { lvl: lvl, why: why, asks: lvl === 'ask' ? [{ field: 'fireFloor', label: '지하층이나 무창층(밖으로 열리는 창이 거의 없는 층)이 있고, 바닥면적이 ' + ffMin + '㎡ 이상인 층이 있습니까? (있으면 소방 동의 대상 — 소방시설법 시행령 제7조제1항제2호)', options: ['', '예', '아니오'] }] : [] };
 
   /* 교통 */
   why = []; lvl = 'no';
   var tz = p.trafficZone || (R ? (/군$/.test(R.sgg) ? '교통권역' : '도시교통정비지역') : '도시교통정비지역');
   var th = TRAFFIC[p.use];
-  if (th) { var lim2 = th[tz === '교통권역' ? 1 : 0]; if (gfa >= lim2) { lvl = 'req'; why.push(p.use + ' 연면적 ' + fmt(gfa) + '㎡ ≥ ' + fmt(lim2, 0) + '㎡(' + tz + ') → 대상 (시행령 별표1)'); } else why.push(p.use + ' 기준 ' + fmt(lim2, 0) + '㎡(' + tz + ') 미만 → 대상 아님'); }
+  if (p.use === '공장' && (p.industrialComplex || inEupMyeon(p))) why.push((p.industrialComplex ? '산업단지' : '읍·면지역') + '에 설치하는 공장 → 교통영향평가 하지 않음 (도시교통정비 촉진법 시행령 별표1 비고5 다목)');
+  else if (th) { var lim2 = th[tz === '교통권역' ? 1 : 0]; if (gfa >= lim2) { lvl = 'req'; why.push(p.use + ' 연면적 ' + fmt(gfa) + '㎡ ≥ ' + fmt(lim2, 0) + '㎡(' + tz + ') → 대상 (시행령 별표1)'); } else why.push(p.use + ' 기준 ' + fmt(lim2, 0) + '㎡(' + tz + ') 미만 → 대상 아님'); }
   else why.push(p.use + '는 단일용도 대상 목록에 없음 → 대상 아님 (복합용도면 합산 기준 별도)');
   why.push('지역 구분: ' + tz + (p.trafficZone ? ' (직접 선택)' : ' (시·구 → 정비지역, 군 → 교통권역으로 자동 적용)'));
   r.traffic = { lvl: lvl, why: why };
@@ -403,30 +432,42 @@ function applicability(p) {
 
   /* 소규모환경영향평가 */
   why = []; lvl = 'no'; var eia = false;
-  var eiaTh = { '보전관리지역': 5000, '생산관리지역': 7500, '계획관리지역': 10000, '농림지역': 7500, '자연환경보전지역': 5000 }[p.zone];
-  if (eiaTh && site >= eiaTh) { eia = true; lvl = 'req'; why.push(p.zone + ' 사업계획면적 ' + fmt(site, 0) + '㎡ ≥ ' + fmt(eiaTh, 0) + '㎡ → 소규모환경영향평가 (시행령 별표4)'); }
+  var EIA_TH = { '보전관리지역': 5000, '생산관리지역': 7500, '계획관리지역': 10000, '농림지역': 7500, '자연환경보전지역': 5000 }, eiaTh = EIA_TH[p.zone];
+  var emix = (p.zoneMix || []).filter(function (m) { return m.area > 0; });
+  if (emix.length > 1 && emix.some(function (m) { return m.zone === p.zone; })) { // (12/28) 두 용도지역 이상에 걸치면 면적 비율의 합으로 (별표4 비고9)
+    var er = emix.filter(function (m) { return EIA_TH[m.zone]; }), es = er.reduce(function (a, m) { return a + m.area / EIA_TH[m.zone]; }, 0);
+    var et = er.map(function (m) { return m.zone + ' ' + fmt(m.area) + '/' + fmt(EIA_TH[m.zone], 0) + '㎡'; }).join(' + ') + ' = ' + fmt(es, 2);
+    if (es >= 1) { eia = true; lvl = 'req'; why.push('용도지역 혼재 면적 비율 합 ' + et + ' ≥ 1 → 소규모환경영향평가 (시행령 별표4 비고9)'); }
+    else why.push(er.length ? '용도지역 혼재 면적 비율 합 ' + et + ' < 1 → 비대상 (시행령 별표4 비고9)' : '별표4 용도지역 기준(관리·농림·자연환경보전)에 드는 땅 없음');
+  }
+  else if (eiaTh && site >= eiaTh) { eia = true; lvl = 'req'; why.push(p.zone + ' 사업계획면적 ' + fmt(site, 0) + '㎡ ≥ ' + fmt(eiaTh, 0) + '㎡ → 소규모환경영향평가 (시행령 별표4)'); }
   else if (eiaTh && site > 0) why.push(p.zone + ' 사업계획면적 ' + fmt(site, 0) + '㎡ < ' + fmt(eiaTh, 0) + '㎡ → 비대상');
   else if (!eiaTh) why.push(p.zone + ' — 별표4 용도지역 기준(관리·농림·자연환경보전) 대상 아님');
   if (p.greenbelt && site >= 5000) { eia = true; lvl = 'req'; why.push('개발제한구역 5천㎡ 이상 → 소규모환경영향평가'); }
-  if (p.mountain === '공익용산지' && site >= 10000) { eia = true; lvl = 'req'; why.push('공익용산지 1만㎡ 이상 → 소규모환경영향평가'); }
-  if (p.mountain === '그 외 산지' && site >= 30000) { eia = true; lvl = 'req'; why.push('산지(공익용 외) 3만㎡ 이상 → 소규모환경영향평가'); }
+  if (bldAct && p.mountain !== '없음') why.push('산지 면적 기준(별표4 제4호)은 산지전용허가만 받는 사업에 적용 → 건축허가를 함께 받으므로 적용 안 함 (비고8)');
+  else if (p.mountain === '공익용산지' && site >= 10000) { eia = true; lvl = 'req'; why.push('공익용산지 1만㎡ 이상 → 소규모환경영향평가'); }
+  else if (p.mountain === '그 외 산지' && site >= 30000) { eia = true; lvl = 'req'; why.push('산지(공익용 외) 3만㎡ 이상 → 소규모환경영향평가'); }
   if (p.mountain !== '없음') why.push('산지 포함 → 산지전용허가 별도');
   r.env = { lvl: lvl, why: why, eia: eia };
 
   /* 공장설립 */
-  why = []; lvl = 'no';
+  why = []; lvl = 'no'; var fAsk = [];
   if (p.use === '공장') {
     if (p.industrialComplex) { lvl = 'req'; why.push('산업단지 → 입주계약 후 공장등록 (설립승인 대신)'); }
     else if ((num(p.gfa) || num(p.bldgArea)) >= 500) { lvl = 'req'; why.push('공장건축면적(공장 건축물 바닥면적 합계) ' + fmt(num(p.gfa) || num(p.bldgArea)) + '㎡ ≥ 500㎡ → 공장설립 승인 (산업집적법 제13조, 시행령 제2조, 건축허가 의제 가능)'); }
-    else { lvl = 'req'; why.push('공장건축면적(공장 건축물 바닥면적 합계) 500㎡ 미만 → 승인 불요, 완료 후 공장등록 (옥외 공작물이 있으면 그 수평투영면적을 더해 다시 확인)'); }
+    else if (!(num(p.gfa) || num(p.bldgArea))) { lvl = 'ask'; fAsk.push({ field: 'gfa', label: '연면적을 입력하세요 (공장 바닥면적 합계 500㎡ 이상이면 공장설립 승인 대상)' }); }
+    else why.push('공장건축면적(공장 건축물 바닥면적 합계) 500㎡ 미만 → 설립승인 불요, 완료 후 공장등록 (옥외 공작물이 있으면 그 수평투영면적을 더해 다시 확인)');
+    if (capitalArea(p) && p.work !== '대수선' && (num(p.gfa) || num(p.bldgArea)) >= 500) why.push(CAPITAL_NOTE);
   } else why.push('공장 용도 아님');
-  r.factory = { lvl: lvl, why: why };
+  r.factory = { lvl: lvl, why: why, asks: fAsk };
   return r;
 }
 
-function docRequired(p, app, rid, d) {
+var CAPITAL_NOTE = '수도권(과밀억제·성장관리·자연보전권역)은 500㎡ 이상 공장의 신설·증설·이전·업종변경을 원칙적으로 제한 → 해당 권역과 허용 업종·예외를 먼저 확인 (산업집적법 제20조)';
+function docRequired(prj, app, rid, d) {
+  var p = prj.p;
   if (rid === 'permit' && d.id === 'fire') return app.fire.lvl === 'req';
-  if (rid === 'permit' && d.id === 'scape') return landscapeNeed(cur()).need > 0;
+  if (rid === 'permit' && d.id === 'scape') return landscapeNeed(prj).need > 0;
   if (rid === 'energy' && d.id === 'renew') return areaBasis(p) >= 1000 && ['신축', '재축', '개축'].indexOf(p.work) >= 0;
   if (rid === 'energy' && d.id === 'primary') return ['업무시설', '교육연구시설'].indexOf(p.use) >= 0 && num(p.gfa) >= 3000;
   if (rid === 'env' && d.id === 'eia') return app.env.eia;
@@ -434,7 +475,7 @@ function docRequired(p, app, rid, d) {
   if (rid === 'dev' && ['survey', 'earth', 'drain', 'slope'].indexOf(d.id) >= 0) return app.dev.form === true;
   if (rid === 'dev' && d.id === 'farm') return /^(전|답|과수원)$/.test(p.landCat);
   if (rid === 'dev' && d.id === 'forest') return p.landCat === '임야' || p.mountain !== '없음';
-  if (rid === 'factory' && d.id === 'app') return p.use === '공장' && !p.industrialComplex && num(p.bldgArea) >= 500;
+  if (rid === 'factory' && d.id === 'app') return p.use === '공장' && !p.industrialComplex && (num(p.gfa) || num(p.bldgArea)) >= 500;
   if (rid === 'cmte' && d.id === 'struct') return app.cmte.lvl === 'req';
   return d.req;
 }
@@ -455,6 +496,12 @@ function landscapeNeed(prj) {
     if (ft && ft.rate < natRate) { rate = ft.rate; src = '조례(공장 완화)'; }
     return { need: site * rate / 100, rate: rate, note: '공장 대지면적의 ' + rate + '% — ' + src + ' (조례는 이보다 완화만 가능)' };
   }
+  if (logisZone(p) && p.logis === '예') {
+    if (gfa < 1500) return { need: 0, note: '연면적 1,500㎡ 미만 물류시설 → 조경 제외 (시행령 제27조제1항제8호)' };
+    var lr = gfa >= 2000 ? 10 : 5;
+    return { need: site * lr / 100, rate: lr, note: '물류시설 대지면적의 ' + lr + '% — 시행령 제27조제2항제1호 (조례가 더 완화했으면 그 기준)' };
+  }
+  if (logisZone(p) && !p.logis) return { need: null, rate: null, note: '물류시설이면 ' + (gfa < 1500 ? '조경 제외' : '대지면적의 ' + (gfa >= 2000 ? 10 : 5) + '%') + ', 아니면 조례 비율 — ② 대상 판정에서 물류시설 여부에 답하면 확정' };
   var tiers = R && R.scapeTiers && R.scapeTiers.length ? R.scapeTiers.filter(function (t) { return !t.factory; }) : [];
   var tier = tiers.filter(function (t) { return gfa >= t.min && (t.max == null || gfa < t.max); })[0];
   if (tier) return { need: site * tier.rate / 100, rate: tier.rate, note: '대지면적의 ' + tier.rate + '% — ' + (R ? R.sgg + ' 건축조례' : '조례') };
@@ -469,18 +516,28 @@ function numericChecks(prj) {
   if (site > 0 && num(p.bldgArea) > 0) { var v = num(p.bldgArea) / site * 100; out.push({ rid: 'permit', label: '건폐율', val: fmt(v, 2) + '%', lim: L.bcr > 0 ? L.bcr + '% 이하 (' + L.bcrSrc + ')' : '용도지역을 고르면 상한 확인', ok: L.bcr > 0 ? v <= L.bcr : null }); }
   var far = num(p.gfaFar) || num(p.gfa);
   if (site > 0 && far > 0) { var v2 = far / site * 100; out.push({ rid: 'permit', label: '용적률', val: fmt(v2, 2) + '%', lim: L.far > 0 ? L.far + '% 이하 (' + L.farSrc + ')' : '용도지역을 고르면 상한 확인', ok: L.far > 0 ? v2 <= L.far : null, note: p.gfaFar ? '' : '용적률 산정 연면적 미입력 → 전체 연면적으로 계산' }); }
-  var needPark = 0;
-  if (num(p.gfa) > 0 && ['단독주택', '공동주택'].indexOf(p.use) < 0) {
-    needPark = Math.round(num(p.gfa) / L.parkUnit + 0.0001); if (num(p.gfa) / L.parkUnit % 1 >= 0.5) needPark = Math.ceil(num(p.gfa) / L.parkUnit); else needPark = Math.floor(num(p.gfa) / L.parkUnit);
-    var has = p.parkingPlan !== '';
-    out.push({ rid: 'permit', need: needPark, label: '부설주차 대수', val: has ? num(p.parkingPlan) + '대' : '미입력', lim: needPark + '대 이상 (시설면적 ' + L.parkUnit + '㎡당 1대, ' + L.parkSrc + ')', ok: has ? num(p.parkingPlan) >= needPark : null, note: '소수점 0.5 이상 1대 (시행령 별표1 비고6), 시설면적은 주차 바닥면적 제외' });
+  var needPark = 0, house = ['단독주택', '공동주택'].indexOf(p.use) >= 0, r05 = function (v) { return Math.floor(v + 0.5 + 1e-9); };
+  if (num(p.gfa) > 0 && !house) {
+    var has = p.parkingPlan !== '', pv = has ? num(p.parkingPlan) + '대' : '미입력', unitT = '㎡당 1대, ' + L.parkSrc + ')';
+    if (p.work === '증축') { // (12/28) 증축은 늘어나는 부분만 계산해 기존 법정 대수에 더한다 (주차장법 시행령 별표1 비고5)
+      var addN = num(p.addArea) > 0 ? r05(num(p.addArea) / L.parkUnit) : null, hasB = p.parkBase !== '' && p.parkBase != null;
+      needPark = addN !== null && hasB ? num(p.parkBase) + addN : null;
+      out.push({ rid: 'permit', need: needPark, label: '부설주차 대수', val: pv, lim: addN === null ? '증축 면적을 입력하면 추가 대수 계산 (시설면적 ' + L.parkUnit + unitT : (hasB ? needPark + '대 이상 = 기존 ' + num(p.parkBase) + '대 + ' : '기존 법정 대수 + ') + '증축분 ' + addN + '대 (증축 ' + fmt(num(p.addArea)) + '㎡, ' + L.parkUnit + unitT,
+        ok: has && needPark !== null ? num(p.parkingPlan) >= needPark : null, note: (needPark === null && addN !== null ? '「기존 법정 주차대수」를 입력하면 판정. ' : '') + '증축은 늘어나는 부분만 계산 (시행령 별표1 비고5). 예전 증축에서 0.5대 미만으로 버린 수가 있으면 합산 (비고6)' });
+    } else {
+      needPark = r05(num(p.gfa) / L.parkUnit);
+      out.push({ rid: 'permit', need: needPark, label: '부설주차 대수', val: pv, lim: needPark + '대 이상 (시설면적 ' + L.parkUnit + unitT, ok: has ? num(p.parkingPlan) >= needPark : null, note: '소수점 0.5 이상 1대 (시행령 별표1 비고6), 시설면적은 주차 바닥면적 제외' });
+    }
   }
-  var base = Math.max(num(p.parkingPlan), needPark), has2 = p.disabledParkingPlan !== '' && p.disabledParkingPlan != null, dVal = has2 ? num(p.disabledParkingPlan) + '대' : '미입력';
-  if (base > 0) {
-    if (base < 10) out.push({ rid: 'ba', need: 0, label: '장애인전용 주차구획', val: has2 ? dVal : '-', lim: '부설주차 ' + base + '대(10대 미만) → 설치 의무 없음 (편의증진법 시행령 별표2)', ok: true });
+  var plan = num(p.parkingPlan), base = house ? plan : needPark, has2 = p.disabledParkingPlan !== '' && p.disabledParkingPlan != null, dVal = has2 ? num(p.disabledParkingPlan) + '대' : '미입력';
+  var recN = !house && app.ba.lvl !== 'no' && plan >= 10 && plan > (base || 0) ? Math.max(1, Math.ceil(plan * L.disPct / 100)) : 0; // (12/28) 의무는 법정 대수로, 계획 대수 기준은 권장으로만
+  var recT = function (n) { return recN > n ? '권장: 계획 ' + plan + '대 기준이면 ' + recN + '대' : ''; };
+  if (base === null) out.push({ rid: 'ba', need: null, label: '장애인전용 주차구획', val: dVal, lim: '법정 주차대수가 정해지면 계산 (증축 면적·기존 법정 주차대수 입력)', ok: app.ba.lvl === 'no' ? true : null, note: recT(0) });
+  else if (base > 0) {
+    if (base < 10) out.push({ rid: 'ba', need: 0, label: '장애인전용 주차구획', val: has2 ? dVal : '-', lim: (house ? '부설주차 ' : '법정 주차 ') + base + '대(10대 미만) → 설치 의무 없음 (주차장법 시행령 별표1 비고10)', ok: true, note: recT(0) });
     else {
-      var need = Math.max(1, Math.ceil(base * L.disPct / 100)), basis = '부설주차 ' + base + '대 × ' + L.disPct + '% 올림';
-      if (app.ba.lvl === 'req') out.push({ rid: 'ba', need: need, label: '장애인전용 주차구획', val: dVal, lim: need + '대 이상 (' + basis + ', ' + L.disSrc + ')', ok: has2 ? num(p.disabledParkingPlan) >= need : null, note: '구획 3.3m×5.0m 이상, 출입구 가까운 곳' });
+      var need = Math.max(1, Math.ceil(base * L.disPct / 100)), basis = (house ? '부설주차 ' : '법정 주차 ') + base + '대 × ' + L.disPct + '% 올림';
+      if (app.ba.lvl === 'req') out.push({ rid: 'ba', need: need, label: '장애인전용 주차구획', val: dVal, lim: need + '대 이상 (' + basis + ', ' + L.disSrc + ')', ok: has2 ? num(p.disabledParkingPlan) >= need : null, note: '구획 3.3m×5.0m 이상, 출입구 가까운 곳' + (recT(need) ? '. ' + recT(need) : '') });
       else if (app.ba.lvl === 'ask') out.push({ rid: 'ba', need: need, label: '장애인전용 주차구획', val: dVal, lim: (p.use === '공장' ? '상시근로자 50명 이상 사업주 공장이면 ' : '편의시설 대상이면 ') + need + '대 이상 (' + basis + ')', ok: null, note: '② 대상 판정의 장애인 편의시설 질문에 답하면 확정' });
       else out.push({ rid: 'ba', need: 0, label: '장애인전용 주차구획', val: has2 ? dVal : '-', lim: p.use + ' — 편의시설 설치 대상 아님 → 장애인전용주차 의무 없음', ok: true });
     }
@@ -598,7 +655,7 @@ function evaluate(prj) {
   var p = prj.p, app = applicability(p), nums = numericChecks(prj), res = [];
   REVIEWS.forEach(function (r) {
     var a = app[r.id]; if (a.lvl === 'no') return;
-    var docs = r.docs.map(function (d) { var s = docStatus(prj, r.id, d.id); return Object.assign({}, d, { req: docRequired(p, app, r.id, d) }, s); });
+    var docs = r.docs.map(function (d) { var s = docStatus(prj, r.id, d.id); return Object.assign({}, d, { req: docRequired(prj, app, r.id, d) }, s); });
     var reqDocs = docs.filter(function (d) { return d.req && !d.na; }), done = reqDocs.filter(function (d) { return d.done; });
     var cs = contentStatus(prj, r), nm = nums.filter(function (x) { return x.rid === r.id; });
     var fails = nm.filter(function (x) { return x.ok === false; }), unknown = nm.filter(function (x) { return x.ok === null; });
@@ -725,7 +782,8 @@ function addParcel(a) {
   var p = cur().p; if (!p.parcels || !p.parcels.length) return runLookup(a);
   $('#addrMsg').textContent = '추가 대지 조회 중…';
   return lookupAddress(a).then(function (o) {
-    if (p.parcels.some(function (x) { return x.pnu && x.pnu === o.pnu; })) { toast('이미 추가된 필지입니다'); $('#addrMsg').textContent = ''; return; }
+    var adr = function (x) { return nospace(x.full || x.addr); };
+    if (p.parcels.some(function (x) { return x.pnu && o.pnu ? x.pnu === o.pnu : adr(x) === adr(o); })) { toast('이미 추가된 필지입니다'); $('#addrMsg').textContent = ''; return; }
     p.parcels.push(slimParcel(o)); var notes = applyParcels();
     $('#addrMsg').innerHTML = esc('대지 ' + p.parcels.length + '필지 합산 반영: ' + notes.join(' · '));
   }).catch(function (err) { $('#addrMsg').innerHTML = esc('추가 실패: ' + err.message) + EUM; });
@@ -766,7 +824,7 @@ function eumFetch(pnu) {
 }
 function applyLookup(o) {
   var p = cur().p, E = o.eum, names = (o.uses || []).map(function (u) { return nospace(u.name); }).concat(E ? E.marks.map(nospace) : []), notes = [];
-  if ((p.pnu || '').split(',')[0] !== (o.pnu || '').split(',')[0]) { p.aslLimit = ''; p.aslSrc = ''; p.heightDistrict = false; p.heritageZone = false; p.flightZone = false; p.keyLandscapeArea = false; p.growthPlan = false; p.mountain = '없음'; p.devCmteEx = ''; p.hLimit = ''; p.hLimitSrc = ''; p.hLimitNote = ''; p.hdKey = ''; p.siteAreaAuto = true; }
+  if ((p.pnu || '').split(',')[0] !== (o.pnu || '').split(',')[0]) { p.aslLimit = ''; p.aslSrc = ''; p.heightDistrict = false; p.heritageZone = false; p.flightZone = false; p.keyLandscapeArea = false; p.growthPlan = false; p.mountain = '없음'; p.devCmteEx = ''; p.dpType = ''; p.hLimit = ''; p.hLimitSrc = ''; p.hLimitNote = ''; p.hdKey = ''; p.siteAreaAuto = true; }
   p.address = o.full || o.addr; p.pnu = o.pnu || ''; p.landUses = E && E.marks.length ? E.marks.slice() : (o.uses || []).map(function (u) { return u.name + (u.rel ? '(' + u.rel + ')' : ''); });
   if (E) { p.eumPrice = E.price; p.eumMark3 = E.m3; }
   var z = Object.keys(ZONES).filter(function (k) { return names.indexOf(k) >= 0; })[0] || Object.keys(ZONES).filter(function (k) { return nospace(o.zone1) === k; })[0];
@@ -808,7 +866,7 @@ function applyLookup(o) {
   else if (E && E.area && (!p.siteArea || p.siteAreaAuto !== false)) { p.siteArea = String(E.area); p.siteAreaAuto = true; notes.push('대지면적(토지대장' + (o.multi ? ', ' + o.multi + '필지 합산' : '') + '): ' + fmt(E.area) + '㎡'); }
   else if (o.area && (!p.siteArea || p.siteAreaAuto !== false)) { p.siteArea = String(o.area); p.siteAreaAuto = true; notes.push('대지면적(지적도 도형 계산, 공부면적과 소폭 차이 가능): ' + fmt(num(o.area)) + '㎡'); }
   if (E && E.price) notes.push('공시지가 ' + E.price);
-  var best = matchRegion(p.address); if (best) { p.region = best; notes.push('지자체: ' + best); }
+  var best = matchRegion(p.address); if (best) { if (p.region !== best) p.scapeAns = {}; p.region = best; notes.push('지자체: ' + best); }
   var hdName = (E ? E.marks : []).filter(function (n) { return /고도지구/.test(n); }).sort(function (a, b) { var x = a.match(/(\d+(?:\.\d+)?)\s*m/), y = b.match(/(\d+(?:\.\d+)?)\s*m/); return (x ? +x[1] : 1e9) - (y ? +y[1] : 1e9); })[0] || '', hm = hdName.match(/(\d+(?:\.\d+)?)\s*m\s*이하/), hx = hdName.match(/완화[^\d]*(\d+(?:\.\d+)?)\s*m/);
   if (hdName) p.heightDistrict = true;
   if (hm) { p.hLimit = hm[1]; p.hLimitSrc = '고도지구'; p.hLimitNote = hx ? '경관 가이드라인 등 완화 시 ' + hx[1] + 'm' : ''; notes.push(hdName + ' → 최고높이 ' + hm[1] + 'm 자동 입력' + (hx ? ' (완화 시 ' + hx[1] + 'm)' : '')); }
@@ -856,7 +914,7 @@ function matchRegion(addr) {
 var EUM = ' <a href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음에서 용도지역 확인</a>';
 function hasVwKey() { return !!(lsGet(KEYSTORE) || (window.VPC_SETTINGS && VPC_SETTINGS.vworldKey)); }
 function clearLooked(p) {
-  ['pnu', 'landUses', 'parcels', 'zoneMix', 'eumMark3', 'eumPrice', 'landCat', 'districtPlan', 'greenbelt', 'industrialComplex', 'icName', 'landscapeDistrict', 'keyLandscapeArea', 'heightDistrict', 'hdKey', 'heritageZone', 'flightZone', 'hLimit', 'hLimitSrc', 'hLimitNote', 'aslLimit', 'aslSrc', 'growthPlan', 'mountain', 'locks', 'lockOrig']
+  ['pnu', 'landUses', 'parcels', 'zoneMix', 'eumMark3', 'eumPrice', 'landCat', 'districtPlan', 'greenbelt', 'industrialComplex', 'icName', 'landscapeDistrict', 'keyLandscapeArea', 'heightDistrict', 'hdKey', 'heritageZone', 'flightZone', 'hLimit', 'hLimitSrc', 'hLimitNote', 'aslLimit', 'aslSrc', 'growthPlan', 'mountain', 'locks', 'lockOrig', 'dpType']
     .forEach(function (k) { if (k in DEFAULT_P) p[k] = JSON.parse(JSON.stringify(DEFAULT_P[k])); else p[k] = ''; });
   if (p.siteAreaAuto) { p.siteArea = ''; p.siteAreaAuto = false; }
 }
@@ -867,8 +925,8 @@ function runLookup(a, alt) {
     .catch(function (err) {
       var p = cur().p, r = matchRegion(a), extra = '';
       // (12/21) 다른 주소로 조회했다가 실패하면 앞 주소에서 받은 땅 정보(대지면적·지역지구·지목 등)를 지운다 — 남으면 새 주소의 것처럼 판정·검토서에 나옴
-      if ((p.pnu || (p.landUses || []).length || p.hLimit || p.siteAreaAuto) && nospace(fullAddr(a)) !== nospace(p.address)) { clearLooked(p); extra = ' · 앞 주소에서 받은 대지면적·지역지구는 지웠습니다'; save(); }
-      if (r) { p.address = fullAddr(a); p.region = r; save(); ensureDetail(p); extra = ' (지자체 ' + r + '는 주소로 반영함)' + extra; }
+      if ((p.pnu || (p.landUses || []).length || p.hLimit || p.siteAreaAuto) && nospace(fullAddr(a)) !== nospace(p.address)) { if (p.pnu) p.zone = ''; clearLooked(p); extra = ' · 앞 주소에서 받은 용도지역·대지면적·지역지구는 지웠습니다'; save(); }
+      if (r) { p.address = fullAddr(a); if (p.region !== r) p.scapeAns = {}; p.region = r; save(); ensureDetail(p); extra = ' (지자체 ' + r + '는 주소로 반영함)' + extra; }
       renderAll();
       $('#addrMsg').innerHTML = esc(err.message + extra + ' — 용도지역은 아래에서 직접 선택하세요.') + EUM;
     });
@@ -898,7 +956,7 @@ function pickAddress(d) {
   if (PC_MODE === 'add' && hasVwKey()) return addParcel(a);
   $('#addrIn').value = a;
   if (hasVwKey()) return runLookup(a, road && road !== a ? road : '');
-  var p = cur().p, r = matchRegion(a); p.address = a; if (r) p.region = r; save(); ensureDetail(p); renderAll();
+  var p = cur().p, r = matchRegion(a); p.address = a; if (r) { if (p.region !== r) p.scapeAns = {}; p.region = r; } save(); ensureDetail(p); renderAll();
   $('#addrMsg').innerHTML = esc('반영: 대지 ' + a + (r ? ' · 지자체: ' + r : ' · 지자체 자동매칭 실패(직접 선택)') + ' · 용도지역은 VWorld 키 등록 전이라 자동조회 불가 → 아래에서 선택') + EUM;
 }
 
@@ -918,14 +976,20 @@ function renderRegionSel() {
     var L = limits(p);
     hint = '적용: 건폐율 ' + pctOr(L.bcr) + ' · 용적률 ' + pctOr(L.far) + ' (' + L.bcrSrc + ') · 주차 ' + p.use + ' ' + L.parkUnit + '㎡당 1대 · 조경 ' + (function () { var fac = p.use === '공장', ts = (curR.scapeTiers || []).filter(function (t) { return !!t.factory === fac; }); if (!ts.length) return fac ? '공장 시행령 기준' : '조례 확인'; return (fac ? '공장 ' : '') + ts.map(function (t) { return (t.min || t.max ? (t.min ? fmt(t.min, 0) : '') + '~' + (t.max ? fmt(t.max, 0) : '') + '㎡ ' : '') + t.rate + '%'; }).join(' / '); })();
   }
+  if (curR && curR.next && curR.next.length) hint += ' · ' + curR.next.map(nextText).join(' · ');
   $('#regionHint').textContent = hint;
+}
+function showWraps(p) {
+  var set = function (id, on) { var e = $(id); if (e) e.hidden = !on; };
+  set('#hvacAreaWrap', p.hvac !== '없음' && ['공장', '창고시설', '위험물저장및처리시설', '자동차관련시설', '방송통신시설'].indexOf(p.use) >= 0);
+  set('#logisWrap', p.use === '창고시설'); set('#mainStructWrap', p.work === '대수선'); set('#dpTypeWrap', p.use === '공장' && p.districtPlan); set('#parkBaseWrap', p.work === '증축');
 }
 function bindForm() {
   var p = cur().p;
   setTimeout(applyLocks, 0);
   $$('[data-f]').forEach(function (el) { var k = el.dataset.f; if (el.type === 'checkbox') el.checked = !!p[k]; else el.value = p[k] == null ? '' : p[k]; });
   $$('[data-bf]').forEach(function (el) { el.value = p.bf && p.bf[el.dataset.bf] != null ? p.bf[el.dataset.bf] : ''; });
-  $('#nbWrap').hidden = !/근린생활/.test(p.use); $('#roomWrap').hidden = p.use !== '숙박시설'; $('#empWrap').hidden = p.use !== '공장';
+  $('#nbWrap').hidden = !/근린생활/.test(p.use); $('#roomWrap').hidden = p.use !== '숙박시설'; $('#empWrap').hidden = p.use !== '공장'; showWraps(p);
   var pl = p.parcels || [], plH = pl.length > 1 ? '<div class="parcels"><b>대지 ' + pl.length + '필지 (합계 ' + fmt(pl.reduce(function (a, o) { return a + parcelArea(o); }, 0)) + '㎡)</b><ol>' + pl.map(function (o, i) { return '<li>' + esc(o.full || o.addr) + ' — ' + fmt(parcelArea(o)) + '㎡ · ' + esc(parcelZone(o) || '용도지역 미확인') + (o.eum && o.eum.jimok ? ' · ' + esc(o.eum.jimok) : '') + ' <button type="button" class="ghost" data-rmparcel="' + i + '" aria-label="필지 삭제">삭제</button></li>'; }).join('') + '</ol></div>' : '';
   $('#landUses').innerHTML = plH + (p.landUses && p.landUses.length ? '<b>토지이용계획</b> ' + p.landUses.map(function (u) { return '<span class="chip">' + esc(u) + '</span>'; }).join(' ') + '' : '');
   renderRegionSel();
@@ -1013,6 +1077,7 @@ function renderReport() {
     '<p class="disc">판정 근거: 국가법령정보센터 원문(법령 ' + esc(D.national ? D.national.updated : '-') + ' 동기화) + ' + esc(R ? p.region + ' 조례' : '지자체 미선택') + '. 심의(경관·건축위원회)는 대상 여부까지 판정하며 의결 결과는 위원 판단입니다.</p>';
 }
 // (12/9) 법규검토서 — 대지·건축 개요, 법규 수치, 인허가·심의 대상 판정을 A4 문서로 (숨은 틀에 그려 인쇄·PDF 저장)
+function nextText(x) { var d = String(x.date || ''); return x.name + ' 개정판이 ' + (/^9999/.test(d) || d.length !== 8 ? '시행 예정(시행일 확인 필요)' : d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6) + ' 시행 예정') + ' — 지금은 시행 중인 조례로 계산'; }
 function lawReportHTML(prj) {
   var p = prj.p, app = applicability(p), nums = numericChecks(prj), R = regionOf(p), today = new Date();
   var ymd = today.getFullYear() + '-' + ('0' + (today.getMonth() + 1)).slice(-2) + '-' + ('0' + today.getDate()).slice(-2);
@@ -1025,11 +1090,13 @@ function lawReportHTML(prj) {
     ['높이', num(p.height) ? fmt(num(p.height), 1) + 'm' : '-'], ['주용도', p.use || '-'], ['공사 종류', p.work || '-'], ['건축주', p.owner || '-']];
   var pill = function (t, c) { return '<span class="pl ' + c + '">' + esc(t) + '</span>'; };
   var fails = nums.filter(function (n) { return n.ok === false; }), empty = nums.filter(function (n) { return n.ok == null; });
+  var openQ = [], seenQ = {}; // (12/28) 판정과 상관없이 답 안 한 질문을 모두 모은다 — 같은 질문은 한 번만
+  REVIEWS.forEach(function (r) { ((app[r.id] || {}).asks || []).forEach(function (q) { var k = q.scapeKey ? 's:' + q.scapeKey : q.field; if (seenQ[k]) { seenQ[k].names.push(r.name); return; } seenQ[k] = { names: [r.name], label: q.label }; openQ.push(seenQ[k]); }); });
   var ids = Object.keys(app), reqs = REVIEWS.filter(function (r) { return app[r.id] && app[r.id].lvl === 'req'; }), asks = REVIEWS.filter(function (r) { return app[r.id] && app[r.id].lvl === 'ask'; });
   var sum = (fails.length ? '<b>기준 미달 ' + fails.length + '건</b>(' + esc(fails.map(function (n) { return n.label; }).join(', ')) + ') — 설계 수정 필요. ' : nums.length && !empty.length ? '법규 수치 <b>모두 적합</b>. ' : nums.length ? '입력된 수치는 ' + (nums.length - empty.length) + '건 모두 적합, 값이 없거나 판정 보류인 항목 ' + empty.length + '건. ' : '면적이 입력되지 않아 수치 검토 없음. ') +
     (app.permit ? '인허가는 <b>' + esc(app.permit.label ? (/^(허가|신고)$/.test(app.permit.label) ? '건축' + app.permit.label : app.permit.label + ' 허가·신고') : '건축허가·신고') + '</b>. ' : '') +
     (reqs.length ? '대상: ' + esc(reqs.map(function (r) { return r.name; }).join(', ')) + '. ' : '') + (asks.length ? '<b>답변 필요 ' + asks.length + '건</b>(' + esc(asks.map(function (r) { return r.name; }).join(', ')) + '). ' : '') +
-    '비대상 ' + ids.filter(function (k) { return app[k].lvl === 'no'; }).length + '건.';
+    '비대상 ' + ids.filter(function (k) { return app[k].lvl === 'no'; }).length + '건.' + (openQ.length ? ' <b>아직 답하지 않은 질문 ' + openQ.length + '건</b> — 답에 따라 결과가 달라질 수 있음(마지막 「확인 필요 사항」).' : '');
   var chk = [];
   if (!p.pnu) chk.push('주소 조회가 되지 않았음 — 용도지역·지역지구를 토지이용계획확인서로 확인');
   var lotOf = function (t) { var m = String(t || '').match(/(?:^|\s)(산\s*)?(\d+(?:-\d+)?)\s*(?:번지)?\s*$/); return m ? (m[1] ? '산' : '') + m[2] : ''; };
@@ -1039,7 +1106,9 @@ function lawReportHTML(prj) {
   (p.landUses || []).forEach(function (u) { if (/성장관리계획|지구단위계획|개발제한|군사|문화|비행/.test(u)) chk.push(u + ' — 해당 계획·법령의 추가 기준 확인'); });
   fails.forEach(function (n) { chk.push(n.label + ' 미달 (' + n.val + ' / ' + n.lim + ') → 설계 수정'); });
   empty.forEach(function (n) { var none = n.val === '미입력' || n.val === '-' || n.val === ''; chk.push(n.label + (none ? ' 계획값 미입력' : ' 판정 보류(' + n.val + ')') + ' — 기준: ' + n.lim + (n.note ? ' · ' + n.note : '')); });
-  asks.forEach(function (r) { (app[r.id].asks || []).forEach(function (q) { chk.push('[' + r.name + '] ' + q.label); }); });
+  openQ.forEach(function (q) { chk.push('[' + q.names.join('·') + '] ' + q.label); });
+  if ((app.factory.why || []).indexOf(CAPITAL_NOTE) >= 0) chk.push(CAPITAL_NOTE);
+  (R && R.next || []).forEach(function (x) { chk.push(nextText(x)); });
   var css = '@page{size:A4;margin:14mm 13mm}body{font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif;font-size:9.6pt;color:#111;line-height:1.45;margin:0}h1{font-size:18pt;text-align:center;letter-spacing:6px;margin:0 0 2px}.sub{text-align:center;color:#555;margin-bottom:10px}h2{font-size:11pt;border-left:4px solid #1f4e79;padding-left:7px;margin:14px 0 6px;break-after:avoid}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:4px 6px;vertical-align:top}th{background:#eef2f7;font-weight:600}.kv th{width:14%;text-align:left}.kv td{width:36%}.sum{border:2px solid #1f4e79;background:#f4f8fc;padding:8px 10px}.pl{display:inline-block;padding:0 6px;border-radius:8px;font-size:8.6pt;white-space:nowrap}.ok{background:#dff2e3;color:#16632f}.req{background:#fde9cf;color:#8a4b00}.no{background:#eceff3;color:#555}.bad{background:#fbdcdc;color:#a00}.cond{background:#e8e3fb;color:#4b3b99}.law{color:#555;font-size:8.6pt}ol{margin:4px 0;padding-left:18px}li{margin:2px 0}.foot{margin-top:12px;color:#555;font-size:8.2pt;border-top:1px solid #ccc;padding-top:6px}tr{break-inside:avoid}.c{text-align:center}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}';
   var h = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>법규검토서_' + esc((p.name || '').replace(/[\\/:*?"<>|]/g, '')) + '_' + ymd.slice(2).replace(/-/g, '') + '</title><style>' + css + '</style></head><body>' +
     '<h1>법 규 검 토 서</h1><div class="sub">' + esc(p.name || '') + ' · 검토일 ' + ymd + ' · 가상인허가센터 자동 검토</div><div class="sum"><b>검토 결과</b> — ' + sum + '</div>' +
@@ -1102,7 +1171,7 @@ function renderMeta() {
 }
 function renderProjectSel() { $('#prjSel').innerHTML = state.projects.map(function (x) { return opt(x.id, state.cur, x.p.name); }).join(''); }
 function renderAll() { renderProjectSel(); bindForm(); renderApp(); renderFiles(); renderNums(); renderReport(); renderLocal(); renderMeta(); renderLive(); hbpBadge(); }
-function softRender() { renderRegionSel(); renderApp(); renderChecklist(); renderNums(); renderReport(); renderLive(); applyLocks(); }
+function softRender() { showWraps(cur().p); renderRegionSel(); renderApp(); renderChecklist(); renderNums(); renderReport(); renderLive(); applyLocks(); }
 function renderLive() {
   var box = document.getElementById('liveNums'); if (!box) return;
   var prj = cur(), p = prj.p, L = limits(p), nums = numericChecks(prj), app = applicability(p), site = num(p.siteArea), ks = Object.keys(app);
@@ -1110,11 +1179,11 @@ function renderLive() {
   var h = '<h3>실시간 검토</h3><p class="sub">' + esc(p.region || '지자체 미선택') + ' · ' + esc(p.zone) + ' · ' + esc(p.use) + '</p>';
   var pk = nums.filter(function (n) { return n.label === '부설주차 대수'; })[0], dk = nums.filter(function (n) { return n.label === '장애인전용 주차구획'; })[0];
   h += '<div class="lvmeta" style="grid-template-columns:repeat(2,1fr)"><span>건폐율 한도<b>' + pctOr(L.bcr) + '</b></span><span>용적률 한도<b>' + pctOr(L.far) + '</b></span>' +
-    '<span>필요 주차<b>' + (pk ? pk.need + '대' : '–') + '</b>' + (pk ? '' : '연면적 입력 시 계산') + '</span>' +
-    '<span>장애인 주차<b>' + (!dk ? '–' : dk.need ? dk.need + '대' + (dk.ok === null && !/미입력/.test(dk.val) ? '' : '') : '의무 없음') + '</b>' + (dk && dk.need && /답하면/.test(dk.note || '') ? '대상이면' : '') + '</span></div>';
+    '<span>필요 주차<b>' + (pk && pk.need != null ? pk.need + '대' : '–') + '</b>' + (!pk ? '연면적 입력 시 계산' : pk.need == null ? '증축 칸 입력 시 계산' : '') + '</span>' +
+    '<span>장애인 주차<b>' + (!dk || dk.need === null ? '–' : dk.need ? dk.need + '대' + (dk.ok === null && !/미입력/.test(dk.val) ? '' : '') : '의무 없음') + '</b>' + (dk && dk.need && /답하면/.test(dk.note || '') ? '대상이면' : '') + '</span></div>';
   if (site > 0) h += '<p class="sub">최대 건축면적 <b>' + fmt(site * L.bcr / 100) + '㎡</b> · 최대 용적률 연면적 <b>' + fmt(site * L.far / 100) + '㎡</b></p>';
   h += cNg ? '<p class="lvalert">기준 미달 ' + cNg + '건</p>' : '';
-  h += nums.length ? '<ul class="lvlist">' + nums.map(function (n) { var c = n.ok === true ? 'good' : n.ok === false ? 'bad' : 'cond'; return '<li class="' + c + '"><div class="lvh"><b>' + esc(n.label) + '</b><span class="pill ' + c + '">' + (n.ok === true ? '적합' : n.ok === false ? '미달' : '값 입력') + '</span></div><div class="lvv">' + esc(n.val) + '<span> / ' + esc(n.lim) + '</span></div>' + (n.note && n.ok !== true ? '<div class="sub">' + esc(n.note) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="hint">대지면적·건축면적·연면적·높이를 입력하면 건폐율·용적률·주차·조경·높이 제한이 바로 계산됩니다.</p>';
+  h += nums.length ? '<ul class="lvlist">' + nums.map(function (n) { var c = n.ok === true ? 'good' : n.ok === false ? 'bad' : 'cond'; return '<li class="' + c + '"><div class="lvh"><b>' + esc(n.label) + '</b><span class="pill ' + c + '">' + (n.ok === true ? '적합' : n.ok === false ? '미달' : '값 입력') + '</span></div><div class="lvv">' + esc(n.val) + '<span> / ' + esc(n.lim) + '</span></div>' + (n.note && (n.ok !== true || /^권장/.test(n.note)) ? '<div class="sub">' + esc(n.note) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="hint">대지면적·건축면적·연면적·높이를 입력하면 건폐율·용적률·주차·조경·높이 제한이 바로 계산됩니다.</p>';
   h += '<p class="lvsum">대상 <b>' + cReq + '</b> · 답변 필요 <b>' + cAsk + '</b> · <a href="#" onclick="document.querySelector(\'.tabs [data-tab=app]\').click();return false">대상 판정 보기</a></p>';
   box.innerHTML = h;
 }
@@ -1159,7 +1228,7 @@ document.addEventListener('DOMContentLoaded', function () {
   document.addEventListener('change', function (e) {
     var el = e.target, prj = cur();
     if (el.id === 'sidoSel') { prj.p.region = ''; renderRegionSel(); var s = el.value; $('#sggSel').innerHTML = opt('', '', '시·군·구 선택') + Object.keys(D.regions.regions).filter(function (k) { return D.regions.regions[k].sido === s; }).sort().map(function (k) { return opt(k, '', D.regions.regions[k].sgg); }).join(''); $('#sidoSel').value = s; return; }
-    if (el.id === 'sggSel') { prj.p.region = el.value; save(); ensureDetail(prj.p); renderAll(); return; }
+    if (el.id === 'sggSel') { if (prj.p.region !== el.value) prj.p.scapeAns = {}; prj.p.region = el.value; save(); ensureDetail(prj.p); renderAll(); return; }
     if (el.dataset.done) { prj.done = prj.done || {}; if (el.checked) prj.done[el.dataset.done] = new Date().toISOString().slice(0, 10); else delete prj.done[el.dataset.done]; save(); renderReport(); return; }
     if (el.dataset.man) { if (el.value) prj.manual[el.dataset.man] = el.value; else delete prj.manual[el.dataset.man]; save(); renderChecklist(); renderReport(); }
     if (el.classList.contains('addDoc') && el.value) { var f = prj.files.filter(function (x) { return x.id === el.closest('.frow').dataset.id; })[0], v = el.value.split('|'); if (!f.docs.some(function (d) { return d.rid === v[0] && d.did === v[1]; })) f.docs.push({ rid: v[0], did: v[1] }); save(); renderFiles(); renderReport(); }
@@ -1246,7 +1315,7 @@ function hbpReceive() {
   var p = prj.p, f = d.f || {}, n = 0, oldAddr = p.address, oldGfa = p.gfa;
   HBP_FIELDS.forEach(function (k) { var v = f[k]; if (v === '' || v == null) return; p[k] = v; n++; });
   // (12/9) 주소가 바뀌었으면 예전 필지의 조회 결과를 지운다 — 조회가 안 돼도 예전 땅 정보가 「조회됨」으로 돌아가지 않게
-  if (f.address && nospace(f.address) !== nospace(oldAddr)) clearLooked(p); // 높이 제한·지정 정보·잠금까지 (12/21)
+  if (f.address && nospace(f.address) !== nospace(oldAddr)) { if (p.pnu && !f.zone) p.zone = ''; clearLooked(p); } // 높이 제한·지정 정보·잠금까지 (12/21)
   // 용적률 연면적이 비었거나 예전에 연면적을 그대로 옮긴 값이면 새 연면적으로
   if (f.gfa && (!p.gfaFar || p.gfaFar === oldGfa)) p.gfaFar = f.gfa;
   p.hbSiteArea = f.siteArea || ''; p.hbAddr = f.address || p.address; // 여러 필지 합계일 수 있음 — 조회한 한 필지 면적으로 덮지 않게 (applyLookup)
@@ -1264,7 +1333,7 @@ function hbpReceive() {
 function hbpAfter(prj, tries) {
   if (!D.regions || (!hasVwKey() && tries < 8 && prj.p.address)) { if (tries < 60) { setTimeout(function () { hbpAfter(prj, tries + 1); }, 250); return; } } // 공용 설정(키)도 잠깐 기다린다
   var p = prj.p, a = p.address;
-  var r = a ? matchRegion(a) : ''; if (r) { p.region = r; save(); }
+  var r = a ? matchRegion(a) : ''; if (r) { if (p.region !== r) p.scapeAns = {}; p.region = r; save(); }
   var look = a && hasVwKey() && state.cur === prj.id ? runLookup(a) : Promise.resolve();
   look.then(function () { return ensureDetail(prj.p); }).then(function () { renderAll(); hbpAuto(prj); }, function () { hbpAuto(prj); });
 }

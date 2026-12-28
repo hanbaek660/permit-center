@@ -12,6 +12,7 @@ name: 법규 갱신·게시
 on:
   schedule:
     - cron: "0 21 * * *"   # UTC 21:00 = 한국 매일 06:00
+    - cron: "0 5 * * *"    # 한국 14:00 — 아침 갱신이 실패한 날만 한 번 더 (성공했으면 바로 끝남)
   workflow_dispatch:         # Actions 화면에서 [Run workflow] 로 바로 실행
   push:
     branches: [main]
@@ -36,13 +37,20 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - name: 오늘 이미 갱신했는지 보기
+        id: gate
+        run: |
+          u=$(node -e "console.log(require('./data/meta.json').updated||'')")
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$u" = "$(TZ=Asia/Seoul date +%F)" ]; then echo "오늘($u) 갱신 끝남 → 건너뜀"; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
       - name: 법령·조례 받기
+        if: steps.gate.outputs.skip != '1'
         env:
           LAW_OC: ${{ secrets.LAW_OC }}
         run: |
           if [ -z "$LAW_OC" ]; then echo "::error::LAW_OC(국가법령정보 API 인증값)가 등록되지 않아 갱신하지 않습니다"; exit 1; fi
           node scripts/sync.mjs
       - name: 받은 자료 확인 (지자체 수가 크게 줄면 올리지 않음)
+        if: steps.gate.outputs.skip != '1'
         run: |
           n=$(node -e "console.log(require('./data/regions.json').count||0)")
           echo "지자체 $n 곳"
@@ -51,8 +59,10 @@ jobs:
           git show HEAD:data/meta.json > /tmp/old-meta.json 2>/dev/null || echo '{}' > /tmp/old-meta.json
           node -e "const o=(require('/tmp/old-meta.json').coverage)||{},c=require('./data/meta.json').coverage||{};console.log('지난번',JSON.stringify(o),'이번',JSON.stringify(c));for(const k of ['plan','parking']){if(o[k]&&(c[k]||0)<o[k]-10){console.log('::error::'+k+' 읽은 곳이 '+o[k]+' → '+c[k]+' 로 줄어 올리지 않습니다');process.exit(1)}}"
       - name: 파일로 열기용 사본(.js) 만들기
+        if: steps.gate.outputs.skip != '1'
         run: python3 scripts/make-file-data.py
       - name: 바뀐 내용 올리기
+        if: steps.gate.outputs.skip != '1'
         run: |
           git config user.name "law-sync"
           git config user.email "law-sync@users.noreply.github.com"
@@ -70,7 +80,7 @@ jobs:
             exit 1
           fi
       - name: 변경 알림 글 남기기
-        if: hashFiles('scripts/issue.md') != ''
+        if: steps.gate.outputs.skip != '1' && hashFiles('scripts/issue.md') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh issue create --title "법규 변경 감지 $(TZ=Asia/Seoul date +%F)" --body-file scripts/issue.md
