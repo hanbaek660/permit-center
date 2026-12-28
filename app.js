@@ -532,7 +532,8 @@ function numericChecks(prj) {
   var plan = num(p.parkingPlan), base = house ? plan : needPark, has2 = p.disabledParkingPlan !== '' && p.disabledParkingPlan != null, dVal = has2 ? num(p.disabledParkingPlan) + '대' : '미입력';
   var recN = !house && app.ba.lvl !== 'no' && plan >= 10 && plan > (base || 0) ? Math.max(1, Math.ceil(plan * L.disPct / 100)) : 0; // (12/28) 의무는 법정 대수로, 계획 대수 기준은 권장으로만
   var recT = function (n) { return recN > n ? '권장: 계획 ' + plan + '대 기준이면 ' + recN + '대' : ''; };
-  if (base === null) out.push({ rid: 'ba', need: null, label: '장애인전용 주차구획', val: dVal, lim: '법정 주차대수가 정해지면 계산 (증축 면적·기존 법정 주차대수 입력)', ok: app.ba.lvl === 'no' ? true : null, note: recT(0) });
+  if (base === null && app.ba.lvl === 'no') out.push({ rid: 'ba', need: 0, label: '장애인전용 주차구획', val: has2 ? dVal : '-', lim: p.use + ' — 편의시설 설치 대상 아님 → 장애인전용주차 의무 없음', ok: true });
+  else if (base === null) out.push({ rid: 'ba', need: null, label: '장애인전용 주차구획', val: dVal, lim: '법정 주차대수가 정해지면 계산 (증축 면적·기존 법정 주차대수 입력)', ok: null, note: recT(0) });
   else if (base > 0) {
     if (base < 10) out.push({ rid: 'ba', need: 0, label: '장애인전용 주차구획', val: has2 ? dVal : '-', lim: (house ? '부설주차 ' : '법정 주차 ') + base + '대(10대 미만) → 설치 의무 없음 (주차장법 시행령 별표1 비고10)', ok: true, note: recT(0) });
     else {
@@ -980,7 +981,7 @@ function renderRegionSel() {
   $('#regionHint').textContent = hint;
 }
 function showWraps(p) {
-  var set = function (id, on) { var e = $(id); if (e) e.hidden = !on; };
+  var set = function (id, on) { var e = $(id); if (e) { e.hidden = !on; e.style.display = on ? '' : 'none'; } };
   set('#hvacAreaWrap', p.hvac !== '없음' && ['공장', '창고시설', '위험물저장및처리시설', '자동차관련시설', '방송통신시설'].indexOf(p.use) >= 0);
   set('#logisWrap', p.use === '창고시설'); set('#mainStructWrap', p.work === '대수선'); set('#dpTypeWrap', p.use === '공장' && p.districtPlan); set('#parkBaseWrap', p.work === '증축');
 }
